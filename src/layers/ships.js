@@ -132,7 +132,7 @@ export function buildShips(ports, isLand, poofs = null) {
       const t = poofs.now - since
       // la coque s'efface juste après l'éclosion de son pouf, quand il la cache déjà
       // partir va bien plus vite que revenir
-      hulls.forEach((h, i) => place(h, i, shown ? ease((t - h.wait) / 0.12) : 1 - ease((t - h.wait * 0.3 - 0.01) / 0.03)))
+      hulls.forEach((h, i) => place(h, i, shown ? ease((t - h.wait) / 0.12) : 1 - ease((t - h.wait * 0.3 - 0.03) / 0.06)))
       mesh.instanceMatrix.needsUpdate = true
       if (t > (shown ? 0.3 : 0.12)) { moving = false; mesh.visible = shown }
     },

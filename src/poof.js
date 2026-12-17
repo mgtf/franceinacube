@@ -4,7 +4,7 @@ import { puffAtlas } from './layers/sky.js'
 
 // « Pouf » : le petit nuage dans lequel un élément disparaît, et qui s'efface à son tour.
 // Un seul maillage instancié de flocons tournés vers la caméra (les mêmes motifs que les nuages), rempli en anneau.
-const LIFE = 0.16 // secondes
+const LIFE = 0.9 // secondes
 const PUFFS = 3 // flocons par pouf
 
 export function buildPoofs(capacity = 600) {
@@ -19,15 +19,17 @@ export function buildPoofs(capacity = 600) {
   const l = attribute('life', 'vec4')
   const age = now.sub(l.x).div(LIFE)
   const alive = step(0, age).mul(step(age, 1))
-  const grow = smoothstep(0, 0.18, age).mul(0.6).add(age.mul(0.35)).add(0.4) // jaillit, puis s'étale en se dissipant
-  const ang = l.w.add(age.mul(0.8))
+  const soon = float(1).sub(age.clamp(0, 1)).pow(3).oneMinus() // départ vif, fin très douce
+  const grow = soon.mul(0.7).add(0.5) // gonfle vite autour de l'objet, puis s'étale lentement en se dissipant
+  const ang = l.w.add(soon.mul(0.5))
   const corner = positionGeometry.xy.mul(l.y).mul(grow).mul(alive)
   const turned = vec2(corner.x.mul(cos(ang)).sub(corner.y.mul(sin(ang))), corner.x.mul(sin(ang)).add(corner.y.mul(cos(ang))))
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
-  mat.vertexNode = cameraProjectionMatrix.mul(modelViewMatrix.mul(vec4(attribute('center', 'vec3').add(vec3(0, age.mul(l.y).mul(0.35), 0)), 1)).add(vec4(turned, 0, 0)))
+  mat.vertexNode = cameraProjectionMatrix.mul(modelViewMatrix.mul(vec4(attribute('center', 'vec3').add(vec3(0, soon.mul(l.y).mul(0.3), 0)), 1)).add(vec4(turned, 0, 0)))
   const tile = vec2(l.z.mod(2), l.z.div(2).floor())
-  const fade = varying(float(1).sub(smoothstep(0.15, 1, age)).mul(alive))
-  mat.opacityNode = texture(puffAtlas(), uv().add(tile).mul(0.5)).r.mul(fade).mul(0.11)
+  // apparaît en un dixième de la vie (pas de flash), puis s'efface longuement
+  const fade = varying(smoothstep(0, 0.1, age).mul(float(1).sub(smoothstep(0.1, 1, age)).pow(1.5)).mul(alive))
+  mat.opacityNode = texture(puffAtlas(), uv().add(tile).mul(0.5)).r.mul(fade).mul(0.13)
   mat.colorNode = vec3(1, 0.98, 0.95)
   const mesh = new THREE.InstancedMesh(quad, mat, capacity)
   mesh.frustumCulled = false

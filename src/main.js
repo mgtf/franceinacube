@@ -63,7 +63,7 @@ async function start() {
   const WHEEL_GAP = 120 // ms de silence qui séparent deux gestes
   const FOV = 34, TOP_FOV = 3
   // amplification du relief selon la distance de la caméra : 1 = celle du maillage, prévue pour la vue Cube
-  const RELIEF = [[0.66, 0.38], [1.3, 0.6], [1.9, 0.78], [3.95, 1]]
+  const RELIEF = [[0.66, 0.3], [1.3, 0.58], [1.9, 0.78], [3.95, 1]]
   function reliefAt(d) {
     if (d <= RELIEF[0][0]) return RELIEF[0][1]
     for (let i = 1; i < RELIEF.length; i++) if (d <= RELIEF[i][0]) { const [d0, r0] = RELIEF[i - 1], [d1, r1] = RELIEF[i]; return r0 + ((d - d0) / (d1 - d0)) * (r1 - r0) }
@@ -347,16 +347,17 @@ async function start() {
     else if (ARROWS[e.key]) { e.preventDefault(); panBy(...ARROWS[e.key]) }
   })
 
-  // Fondu des calques : environ un huitième de seconde, assez vif pour répondre au doigt, assez doux pour ne rien faire clignoter.
+  // Fondu des calques : amorti, il répond tout de suite au doigt puis se pose en douceur (environ une demi-seconde).
   function fade(dt) {
-    const to = (u, on) => { const k = Math.min(1, dt * (on ? 24 : 70)) // s'éteindre est bien plus vif que s'allumer
+    const to = (u, on) => { const k = Math.min(1, dt * (on ? 7 : 9)) // amorti : vif au début, très doux à la fin
       u.value += ((on ? 1 : 0) - u.value) * k; if (Math.abs(u.value - (on ? 1 : 0)) < 0.004) u.value = on ? 1 : 0 }
     to(carsOn, state.cars.on)
     to(plansOn, state.plans.on)
-    // ciel : une avancée linéaire, 0,1 s pour partir, 0,3 s pour revenir ; chaque nuage y prend son moment et sa manière de partir (sky.js), le reste s'efface dans la première moitié
+    // ciel : une avancée linéaire de 0,9 s dans les deux sens, que chaque nuage amortit à sa façon ; chaque nuage y prend son moment et sa manière de partir (sky.js), le reste s'efface dans la première moitié
     const was = skyGone.value
-    skyGone.value = Math.min(1, Math.max(0, was + (state.sky.on ? -dt / 0.3 : dt / 0.1)))
-    skyShow.value = 1 - Math.min(1, skyGone.value * 2)
+    skyGone.value = Math.min(1, Math.max(0, was + (state.sky.on ? -dt : dt) / 0.9))
+    const g = Math.min(1, skyGone.value / 0.6)
+    skyShow.value = 1 - g * g * (3 - 2 * g) // vent, pluie, brouillard : fondu doux sur les deux premiers tiers
     if (sky && was < 1 && skyGone.value === 1) sky.visible = false // tous partis : plus rien à dessiner
   }
 

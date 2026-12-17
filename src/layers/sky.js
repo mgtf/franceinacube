@@ -17,7 +17,8 @@ export const skyGone = uniform(0) // 0 calque allumé, 1 éteint, linéaire : ch
 // 0 se dissout par les bords · 1 file avec le vent · 2 monte en s'étalant · 3 s'effondre flocon par flocon.
 const hash = (x, k) => fract(sin(x.mul(12.9898).add(k * 78.233)).mul(43758.5453))
 function exitOf(phase) {
-  const t = skyGone.sub(hash(phase, 1).mul(0.4)).div(hash(phase, 2).mul(0.3).add(0.3)).clamp(0, 1)
+  // presque tous partent tout de suite, chacun sur sa durée ; la course est amortie : vive au début, très douce à la fin
+  const t = float(1).sub(skyGone.sub(hash(phase, 1).mul(0.15)).div(hash(phase, 2).mul(0.3).add(0.55)).clamp(0, 1)).pow(3).oneMinus()
   const mode = hash(phase, 3).mul(4).floor()
   const is = (k) => float(1).sub(mode.sub(k).abs().min(1))
   return { t, w: [is(0), is(1), is(2), is(3)] }
