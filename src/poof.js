@@ -4,7 +4,7 @@ import { puffAtlas } from './layers/sky.js'
 
 // « Pouf » : le petit nuage dans lequel un élément disparaît, et qui s'efface à son tour.
 // Un seul maillage instancié de flocons tournés vers la caméra (les mêmes motifs que les nuages), rempli en anneau.
-const LIFE = 0.45 // secondes
+const LIFE = 0.16 // secondes
 const PUFFS = 3 // flocons par pouf
 
 export function buildPoofs(capacity = 600) {
@@ -44,7 +44,7 @@ export function buildPoofs(capacity = 600) {
         next = (next + 1) % capacity
         const a = Math.random() * 6.283, r = k ? size * 0.22 : 0
         center.setXYZ(i, x + Math.cos(a) * r, y + (k ? Math.random() * size * 0.2 : 0), z + Math.sin(a) * r)
-        life.setXYZW(i, clock + delay + k * 0.02, size * (k ? 0.75 : 1), (i + k) % 4, a)
+        life.setXYZW(i, clock + delay + k * 0.006, size * (k ? 0.75 : 1), (i + k) % 4, a)
       }
       center.needsUpdate = life.needsUpdate = true
       busyUntil = Math.max(busyUntil, clock + delay + LIFE + 0.2)

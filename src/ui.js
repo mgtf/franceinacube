@@ -37,7 +37,10 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
       mark()
       row.append(seg)
     }
-    row.append(Object.assign(document.createElement('small'), { textContent: l.hint }))
+    // la légende sous l'interrupteur fait partie de la cible : au doigt comme à la souris, elle bascule le calque elle aussi
+    const hint = Object.assign(document.createElement('small'), { textContent: l.hint, className: 'toggle' })
+    hint.onclick = () => sw.click()
+    row.append(hint)
     if (l.legend) { // légende : dégradé et bornes de l'échelle
       const { floor, max } = carScale(data.deps)
       const hex = (c) => `#${c.toString(16).padStart(6, '0')}`

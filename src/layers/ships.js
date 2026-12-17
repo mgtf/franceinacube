@@ -88,7 +88,7 @@ export function buildShips(ports, isLand, poofs = null) {
       // matériau de la coque : réparti selon les parts du port
       let acc = 0, name = p.mat[0][0]
       for (const [m, n] of p.mat) { acc += n / total; if ((placed + 0.5) / k <= acc) { name = m; break } }
-      hulls.push({ port: pi, size, x, z, wait: rnd() * 0.15, yaw: rnd() * Math.PI * 2, color: MATERIAL_COLORS[name] ?? OTHER_COLOR })
+      hulls.push({ port: pi, size, x, z, wait: rnd() * 0.08, yaw: rnd() * Math.PI * 2, color: MATERIAL_COLORS[name] ?? OTHER_COLOR })
       placed++
     }
   })
@@ -125,15 +125,16 @@ export function buildShips(ports, isLand, poofs = null) {
       since = poofs.now
       moving = true
       mesh.visible = true
-      if (!on) for (const h of hulls) poofs.burst(h.x, MAP_Y + 0.004 + h.size * 0.3, h.z, h.size * 2.1, h.wait)
+      if (!on) for (const h of hulls) poofs.burst(h.x, MAP_Y + 0.004 + h.size * 0.3, h.z, h.size * 2.1, h.wait * 0.3)
     },
     update() {
       if (!moving) return
       const t = poofs.now - since
       // la coque s'efface juste après l'éclosion de son pouf, quand il la cache déjà
-      hulls.forEach((h, i) => place(h, i, shown ? ease((t - h.wait) / 0.2) : 1 - ease((t - h.wait - 0.04) / 0.07)))
+      // partir va bien plus vite que revenir
+      hulls.forEach((h, i) => place(h, i, shown ? ease((t - h.wait) / 0.12) : 1 - ease((t - h.wait * 0.3 - 0.01) / 0.03)))
       mesh.instanceMatrix.needsUpdate = true
-      if (t > 0.45) { moving = false; mesh.visible = shown }
+      if (t > (shown ? 0.3 : 0.12)) { moving = false; mesh.visible = shown }
     },
     setDetail(on) { // low poly : 7 faces à facettes ; hi poly : coque lissée
       mesh.geometry = on ? (hi ??= hullGeometryHi()) : lo

@@ -10,6 +10,18 @@ const CLOUD_MIN = 0.035, CLOUD_SPAN = 0.36
 const cloudLift = (h) => CLOUD_MIN + CLOUD_SPAN * (1 - Math.exp(-(h ?? 1500) / 1500))
 const CLOUD_OPACITY = 0.22 // d'un seul flocon ; ils s'additionnent au cœur du nuage
 export const skyFade = uniform(1) // les nuages s'effacent quand on regarde un élément de près
+export const skyShow = uniform(1) // 1 calque allumé, 0 éteint : vent, pluie, brouillard et éclairs s'effacent en fondu entre les deux
+export const skyGone = uniform(0) // 0 calque allumé, 1 éteint, linéaire : chaque nuage en tire son propre départ
+
+// Départ d'un nuage quand on éteint le ciel : un moment, une durée et une manière tirés de son numéro.
+// 0 se dissout par les bords · 1 file avec le vent · 2 monte en s'étalant · 3 s'effondre flocon par flocon.
+const hash = (x, k) => fract(sin(x.mul(12.9898).add(k * 78.233)).mul(43758.5453))
+function exitOf(phase) {
+  const t = skyGone.sub(hash(phase, 1).mul(0.4)).div(hash(phase, 2).mul(0.3).add(0.3)).clamp(0, 1)
+  const mode = hash(phase, 3).mul(4).floor()
+  const is = (k) => float(1).sub(mode.sub(k).abs().min(1))
+  return { t, w: [is(0), is(1), is(2), is(3)] }
+}
 
 // Un relevé du fichier → la liste de stations que la scène dessine.
 export function skyFrame(sky, i) {
@@ -122,10 +134,19 @@ function clouds(stations, heightAt, rnd) {
   const look = attribute('look', 'vec4'), shape = attribute('shape', 'vec4'), ang = look.x.add(sin(time.mul(0.05).add(look.x.mul(7))).mul(0.25)) // chaque flocon tourne à peine : le nuage se remodèle très lentement
   const corner = positionGeometry.xy.mul(shape.xy)
   const turned = vec2(corner.x.mul(cos(ang)).sub(corner.y.mul(sin(ang))), corner.x.mul(sin(ang)).add(corner.y.mul(cos(ang))))
-  puff.vertexNode = cameraProjectionMatrix.mul(modelViewMatrix.mul(vec4(attribute('center', 'vec3').add(moveOf(shape.z)), 1)).add(vec4(turned, 0, 0)))
+  const { t: out, w } = exitOf(shape.z)
+  const lag = look.x.div(6.283) // un flocon après l'autre, dans le même nuage
+  const fall = out.mul(1.6).sub(lag.mul(0.6)).clamp(0, 1) // effondrement
+  const away = vec3(wx / wl, 0, wz / wl).mul(out.mul(out).mul(lag.mul(0.5).add(0.75)).mul(0.07)).mul(w[1]) // file avec le vent, en s'étirant
+    .add(vec3(0, out.mul(0.05).mul(w[2]), 0)) // monte
+  const grow = float(1).add(out.mul(0.8).mul(w[2])).sub(fall.mul(w[3]))
+  puff.vertexNode = cameraProjectionMatrix.mul(modelViewMatrix.mul(vec4(attribute('center', 'vec3').add(moveOf(shape.z)).add(away), 1)).add(vec4(turned.mul(grow), 0, 0)))
   const tile = vec2(look.y.mod(2), look.y.div(2).floor())
   const density = texture(puffAtlas(), uv().add(tile).mul(0.5)).r
-  puff.opacityNode = density.mul(CLOUD_OPACITY).mul(varying(shape.w)).mul(skyFade)
+  const o = varying(out)
+  const eaten = density.sub(o).div(o.oneMinus().add(0.001)).clamp(0, 1) // dissolution : le motif est rongé par ses parties les plus claires
+  const keep = varying(w[0]).add(varying(w[1]).mul(o.oneMinus())).add(varying(w[2]).mul(o.oneMinus().pow(2))).add(varying(w[3]))
+  puff.opacityNode = mix(density, eaten, varying(w[0])).mul(keep).mul(CLOUD_OPACITY).mul(varying(shape.w)).mul(skyFade)
   const height = varying(look.z.add(turned.y.mul(14))).clamp(0, 1) // haut du nuage et haut de chaque flocon : au soleil
   puff.colorNode = mix(vec3(0.42, 0.48, 0.58), vec3(1, 0.98, 0.95), height.mul(height.oneMinus().mul(0.6).add(0.4)).add(height.mul(0.25)).clamp(0, 1)).mul(varying(look.w))
   const puffs = new THREE.InstancedMesh(quad, puff, all.length)
@@ -135,8 +156,11 @@ function clouds(stations, heightAt, rnd) {
   const mat = new THREE.MeshBasicNodeMaterial({ colorWrite: false, depthWrite: false })
   mat.positionNode = positionLocal.add(moveOf(attribute('phase', 'float')))
   // ombre très légère : l'enveloppe n'écrit qu'un point sur quatre dans la carte d'ombre, le filtrage en fait un voile
-  const cell = screenCoordinate.xy.floor().mod(2)
-  mat.maskShadowNode = cell.x.add(cell.y).lessThan(0.5)
+  // Trame ordonnée 4×4 : allumé, 4 points sur 16 (un sur quatre) ; quand son nuage s'en va, 3, 2, 1 puis 0 : l'ombre s'efface avec lui.
+  const px = screenCoordinate.xy.floor()
+  const bayer2 = (v) => v.x.sub(v.y).abs().mul(2).add(v.y) // [[0, 2], [3, 1]]
+  const bayer4 = bayer2(px.mod(2)).mul(4).add(bayer2(px.div(2).floor().mod(2))).add(0.5).div(16)
+  mat.maskShadowNode = bayer4.lessThan(exitOf(attribute('phase', 'float')).t.oneMinus().mul(0.25)) // chaque ombre part avec son nuage
 
   // Enveloppe : on part d'une sphère à facettes centrée dans le nuage et on pousse chaque sommet jusqu'à la surface
   // la plus lointaine du gabarit dans sa direction.
@@ -209,7 +233,7 @@ function wind(stations, heightAt) {
   const mat = new THREE.MeshBasicNodeMaterial({ color: 0xbfe9ff, transparent: true, depthWrite: false, side: THREE.DoubleSide })
   const t = fract(time.mul(attribute('speed', 'float')).add(float(instanceIndex).mul(0.618)))
   mat.positionNode = positionLocal.add(attribute('dir', 'vec3').mul(t.sub(0.5)))
-  mat.opacityNode = sin(t.mul(Math.PI)).mul(0.13) // à peine visible
+  mat.opacityNode = sin(t.mul(Math.PI)).mul(0.13).mul(skyShow) // à peine visible
   const mesh = new THREE.InstancedMesh(g, mat, list.length)
   const o = new THREE.Object3D()
   list.forEach((s, i) => {
@@ -248,7 +272,7 @@ function rain(stations, heightAt, rnd) {
   const drift = sin(time.mul(0.9).add(float(instanceIndex))).mul(0.005).mul(snow) // la neige dérive en tombant
   mat.positionNode = positionLocal.sub(vec3(drift, t.mul(drop.x), 0))
   const gust = sin(time.mul(0.35).add(station.mul(1.7))).mul(0.5).add(0.5) // l'averse va et vient, station par station
-  mat.opacityNode = varying(sin(t.mul(Math.PI)).mul(drop.z).mul(mix(float(1), gust.mul(gust).mul(0.85).add(0.15), shower)))
+  mat.opacityNode = varying(sin(t.mul(Math.PI)).mul(drop.z).mul(mix(float(1), gust.mul(gust).mul(0.85).add(0.15), shower))).mul(skyShow)
   const mesh = new THREE.InstancedMesh(g, mat, drops.length)
   const o = new THREE.Object3D(), water = new THREE.Color(0.75, 1.0, 1.5), flake = new THREE.Color(1.3, 1.3, 1.35) // un peu plus clair que blanc : le halo les fait ressortir
   drops.forEach((d, i) => {
@@ -269,7 +293,7 @@ function fog(stations, heightAt) {
   const g = new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2)
   const mat = new THREE.MeshBasicNodeMaterial({ color: 0xe4ebf2, transparent: true, depthWrite: false })
   const edge = uv().sub(0.5).length().mul(2).oneMinus().clamp(0, 1) // plein au centre, nul au bord
-  mat.opacityNode = edge.mul(edge).mul(sin(time.mul(0.3).add(float(instanceIndex).mul(1.9))).mul(0.12).add(0.34))
+  mat.opacityNode = edge.mul(edge).mul(sin(time.mul(0.3).add(float(instanceIndex).mul(1.9))).mul(0.12).add(0.34)).mul(skyShow)
   mat.positionNode = positionLocal.add(vec3(sin(time.mul(0.17).add(float(instanceIndex))).mul(0.006), 0, 0))
   const mesh = new THREE.InstancedMesh(g, mat, list.length * 3)
   const o = new THREE.Object3D()
@@ -292,6 +316,7 @@ function bolt() {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SEG * 2 * 6 * 3), 3))
   const mesh = new THREE.Mesh(g, new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(2.6, 2.8, 3.6), side: THREE.DoubleSide, transparent: true, depthWrite: false }))
+  mesh.material.opacityNode = skyShow
   mesh.visible = false
   mesh.frustumCulled = false
   mesh.userData.strike = (x, z, top, ground, rnd) => {

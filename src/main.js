@@ -8,7 +8,7 @@ import { carValues, carsOn } from './layers/cars.js'
 import { planValues, plansOn } from './layers/plans.js'
 import { buildShips } from './layers/ships.js'
 import { buildPoofs } from './poof.js'
-import { buildSky, demoSky, skyFade, skyFrame } from './layers/sky.js'
+import { buildSky, demoSky, skyFade, skyFrame, skyGone, skyShow } from './layers/sky.js'
 import { buildUi, fatal } from './ui.js'
 import { MAP_Y } from './shared.js'
 
@@ -257,8 +257,8 @@ async function start() {
       if (state.top.on) { top.polar = controls.getPolarAngle(); top.azimuth = controls.getAzimuthalAngle(); controls.autoRotate = false }
       top.on = state.top.on
     }
-    carsOn.value = state.cars.on ? 1 : 0
-    plansOn.value = state.plans.on ? 1 : 0
+    // Éteindre un calque ne coupe rien d'un coup : les navires partent dans des poufs, le reste s'efface en fondu (voir fade()).
+    if (!ready || still) { carsOn.value = state.cars.on ? 1 : 0; plansOn.value = state.plans.on ? 1 : 0; skyShow.value = state.sky.on ? 1 : 0; skyGone.value = state.sky.on ? 0 : 1 }
     if (detail !== state.hi.on) { // chaque couche qui a une version détaillée bascule ici
       detail = state.hi.on
       ships.userData.setDetail(detail)
@@ -268,7 +268,7 @@ async function start() {
     // les ports sont placés sur la carte de France ; éteinte à l'interrupteur, la flotte disparaît dans des poufs
     ships.userData.show(state.ships.on && current === 'france', ready && !still && current === 'france')
     if (neighbors) neighbors.visible = current === 'france' // les cartes locales ont leurs propres terres voisines
-    if (sky) sky.visible = state.sky.on && current === 'france' // les stations sont celles de la métropole
+    if (sky) sky.visible = current === 'france' && (state.sky.on || skyGone.value < 1) // les stations sont celles de la métropole
     try { localStorage.setItem(STORE, JSON.stringify({ ...state, top: undefined })) } catch { /* navigation privée : on ne garde rien */ }
   }
   const ui = buildUi(data, state, apply, VIEWS, (i) => setView(i), setSky)
@@ -347,6 +347,19 @@ async function start() {
     else if (ARROWS[e.key]) { e.preventDefault(); panBy(...ARROWS[e.key]) }
   })
 
+  // Fondu des calques : environ un huitième de seconde, assez vif pour répondre au doigt, assez doux pour ne rien faire clignoter.
+  function fade(dt) {
+    const to = (u, on) => { const k = Math.min(1, dt * (on ? 24 : 70)) // s'éteindre est bien plus vif que s'allumer
+      u.value += ((on ? 1 : 0) - u.value) * k; if (Math.abs(u.value - (on ? 1 : 0)) < 0.004) u.value = on ? 1 : 0 }
+    to(carsOn, state.cars.on)
+    to(plansOn, state.plans.on)
+    // ciel : une avancée linéaire, 0,1 s pour partir, 0,3 s pour revenir ; chaque nuage y prend son moment et sa manière de partir (sky.js), le reste s'efface dans la première moitié
+    const was = skyGone.value
+    skyGone.value = Math.min(1, Math.max(0, was + (state.sky.on ? -dt / 0.3 : dt / 0.1)))
+    skyShow.value = 1 - Math.min(1, skyGone.value * 2)
+    if (sky && was < 1 && skyGone.value === 1) sky.visible = false // tous partis : plus rien à dessiner
+  }
+
   addEventListener('resize', () => {
     camera.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix()
@@ -369,6 +382,7 @@ async function start() {
     if (sky) { sky.scale.y = relief; sky.position.y = MAP_Y * (1 - relief) } // même étirement que le terrain, autour du niveau de la mer
     sky?.userData.update(dt)
     poofs.update(dt)
+    fade(dt)
     ships.userData.update()
     pipeline.render()
   })
