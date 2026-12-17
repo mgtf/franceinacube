@@ -19,7 +19,7 @@ Une maquette 3D de la France dans un cube, construite avec des données ouvertes
 ## Contraintes mobile
 
 - **Géométrie** : un maillage par couche, peu de faces. Terrain 192×192 sommets, coques de navire de 7 faces, tout le reste instancié.
-- **Niveau de détail** : un interrupteur général, low poly par défaut (c'est la version mobile), hi poly à la demande. Une couche qui a une version détaillée la branche dans `apply()` de `src/main.js` ; aujourd'hui les navires (coque de 7 faces, ou carène lissée avec pont, timonerie et mât) et les fonds marins, de la France comme des cartes locales (grille de 512² chargée à la première demande, relief du fond ombré sous l'eau). `?hipoly` y arrive directement.
+- **Niveau de détail** : un interrupteur général, low poly par défaut (c'est la version mobile), hi poly à la demande. La vue Cube est toujours en low poly, et l'interrupteur n'y est pas proposé. Une couche qui a une version détaillée la branche dans `apply()` de `src/main.js` ; aujourd'hui les navires (coque de 7 faces, ou carène lissée avec pont, timonerie et mât) et les fonds marins, de la France comme des cartes locales (grille de 512² chargée à la première demande, relief du fond ombré sous l'eau). `?hipoly` y arrive directement.
 - **Shaders** : légers, sans raymarching ni passe lourde. Les nuages l'illustrent : des flocons flous tournés vers la caméra, tirés d'une image de 128×128 calculée au démarrage, dont la superposition fait le volume. Un seul bitmap 8×8 généré en code habille la scène.
 - **Textures et fichiers** : petits et binaires (`depid.bin` 256 Ko, `height.bin` 36 Ko, `france.json` ~30 Ko). Pas d'image lourde.
 - **Sélection** : par calcul dans le champ de hauteur (`france.pick`), jamais par lancer de rayon sur tous les triangles.

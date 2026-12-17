@@ -12,11 +12,13 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
   ]
   if (data.sky) layers.push({ key: 'sky', label: 'Ciel', hint: 'nuages, vent, pluie, brouillard, orage : relevés des stations météo' })
   layers.push({ key: 'top', label: 'Vue de dessus', hint: 'à la verticale, nord en haut, sans perspective : on voit ce que survolent les nuages' })
-  layers.push({ key: 'hi', label: 'Hi poly', hint: 'maillages détaillés (navires) · éteint : low poly, le plus léger' })
+  layers.push({ key: 'hi', label: 'Hi poly', hint: 'maillages détaillés : navires, fonds marins · éteint : low poly, le plus léger' })
   const box = document.getElementById('layers')
+  const rows = {}
   let storm = null, strikes = 0, stormTimer = 0, skyWhen = null, skyRain = null, skyAt = 0
   for (const l of layers) {
     const row = document.createElement('div')
+    rows[l.key] = row
     row.className = 'layer'
     const sw = Object.assign(document.createElement('button'), { type: 'button', className: 'switch', textContent: l.label })
     sw.setAttribute('role', 'switch')
@@ -121,7 +123,10 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
       clearTimeout(stormTimer)
       stormTimer = setTimeout(() => storm.classList.remove('flash'), 1600)
     },
-    markView(i) { vbtns.forEach((b, k) => b.setAttribute('aria-pressed', k === i)) },
+    markView(i) {
+      vbtns.forEach((b, k) => b.setAttribute('aria-pressed', k === i))
+      rows.hi.hidden = i === 0 // la vue Cube est toujours en low poly : l'interrupteur n'y changerait rien, on ne le propose pas
+    },
     show(hit, x, y) {
       if (!hit) { tip.style.display = 'none'; return }
       tip.replaceChildren()

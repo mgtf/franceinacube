@@ -167,9 +167,9 @@ async function start() {
   const maps = { france: { terrain: france, depth, centers: null, hi: data.grids.depthHi && { file: data.grids.depthHi.file, fix: (g) => shoreHalo(g, data.grids.depthHi.n, ids, data.grids.ids.n, islands) } } }
   function depthOf(key) {
     const m = maps[key], hi = m.hi
-    if (!state.hi.on || !hi) return m.depth
+    if (!hiPoly() || !hi) return m.depth
     if (hi.data) return hi.data
-    hi.loading ??= bin(hi.file).then((g) => { hi.fix?.(g); hi.data = g; if (current === key && state.hi.on) cube.userData.setDepth?.(g) })
+    hi.loading ??= bin(hi.file).then((g) => { hi.fix?.(g); hi.data = g; if (current === key && hiPoly()) cube.userData.setDepth?.(g) })
     return m.depth // en attendant, les fonds de base
   }
   let current = 'france', localDep = -1
@@ -251,6 +251,15 @@ async function start() {
   } catch { /* stockage indisponible ou illisible : réglages par défaut */ }
   if (new URLSearchParams(location.search).has('hipoly')) state.hi.on = true // ?hipoly : captures
   let detail = null, ready = false // ready : l'état de départ est posé, les changements suivants s'animent
+  // Niveau de détail effectif : la vue Cube est toujours en low poly, quel que soit l'interrupteur.
+  const hiPoly = () => state.hi.on && view.index !== 0
+  function syncDetail() {
+    if (detail === hiPoly()) return
+    detail = hiPoly() // chaque couche qui a une version détaillée bascule ici
+    ships.userData.setDetail(detail)
+    seaDetail.value = detail ? 1 : 0
+    if (maps[current]?.depth) cube.userData.setDepth?.(depthOf(current))
+  }
   function apply() {
     for (const m of Object.values(maps)) { m.terrain.setCars(carValues(data.deps, state.cars.year)); m.terrain.setPlans(planValues(data.deps, state.plans.year)) }
     if (state.top.on !== top.on) {
@@ -259,12 +268,7 @@ async function start() {
     }
     // Éteindre un calque ne coupe rien d'un coup : les navires partent dans des poufs, le reste s'efface en fondu (voir fade()).
     if (!ready || still) { carsOn.value = state.cars.on ? 1 : 0; plansOn.value = state.plans.on ? 1 : 0; skyShow.value = state.sky.on ? 1 : 0; skyGone.value = state.sky.on ? 0 : 1 }
-    if (detail !== state.hi.on) { // chaque couche qui a une version détaillée bascule ici
-      detail = state.hi.on
-      ships.userData.setDetail(detail)
-      seaDetail.value = detail ? 1 : 0
-      if (maps[current]?.depth) cube.userData.setDepth?.(depthOf(current))
-    }
+    syncDetail()
     // les ports sont placés sur la carte de France ; éteinte à l'interrupteur, la flotte disparaît dans des poufs
     ships.userData.show(state.ships.on && current === 'france', ready && !still && current === 'france')
     if (neighbors) neighbors.visible = current === 'france' // les cartes locales ont leurs propres terres voisines
@@ -383,6 +387,7 @@ async function start() {
     if (sky) { sky.scale.y = relief; sky.position.y = MAP_Y * (1 - relief) } // même étirement que le terrain, autour du niveau de la mer
     sky?.userData.update(dt)
     poofs.update(dt)
+    syncDetail() // la vue peut changer à la molette, au pincement, au toucher
     fade(dt)
     ships.userData.update()
     pipeline.render()
