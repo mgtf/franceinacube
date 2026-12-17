@@ -1,12 +1,13 @@
 import * as THREE from 'three/webgpu'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { buildCube } from './cube.js'
+import { buildCube, seaDetail } from './cube.js'
 import { buildTerrain } from './france.js'
 import { buildNeighbors, neighborAlt } from './neighbors.js'
 import { buildLights, buildPipeline } from './lights.js'
 import { carValues, carsOn } from './layers/cars.js'
 import { planValues, plansOn } from './layers/plans.js'
 import { buildShips } from './layers/ships.js'
+import { buildPoofs } from './poof.js'
 import { buildSky, demoSky, skyFade, skyFrame } from './layers/sky.js'
 import { buildUi, fatal } from './ui.js'
 import { MAP_Y } from './shared.js'
@@ -149,7 +150,8 @@ async function start() {
   controls.autoRotateSpeed = 0.45
   controls.addEventListener('start', () => { controls.autoRotate = false })
 
-  if (depth) shoreHalo(depth, data.grids.depth.n, ids, data.grids.ids.n, Object.entries(data.deps).filter(([code]) => code.length === 3).map(([, d]) => d.c))
+  const islands = Object.entries(data.deps).filter(([code]) => code.length === 3).map(([, d]) => d.c)
+  if (depth) shoreHalo(depth, data.grids.depth.n, ids, data.grids.ids.n, islands)
   const cube = buildCube(depth && { data: depth, n: data.grids.depth.n })
   scene.add(cube)
   // pays voisins : fichier facultatif, produit à la main par `npm run neighbors`
@@ -161,7 +163,15 @@ async function start() {
   if (neighbors) scene.add(neighbors)
 
   // Cartes : la France entière, et une carte locale par zone d'outre-mer, chargée au premier clic sur l'île.
-  const maps = { france: { terrain: france, depth, centers: null } }
+  // Chaque carte a ses fonds de base, et des fonds détaillés (hi poly, 512²) chargés à la première demande puis gardés.
+  const maps = { france: { terrain: france, depth, centers: null, hi: data.grids.depthHi && { file: data.grids.depthHi.file, fix: (g) => shoreHalo(g, data.grids.depthHi.n, ids, data.grids.ids.n, islands) } } }
+  function depthOf(key) {
+    const m = maps[key], hi = m.hi
+    if (!state.hi.on || !hi) return m.depth
+    if (hi.data) return hi.data
+    hi.loading ??= bin(hi.file).then((g) => { hi.fix?.(g); hi.data = g; if (current === key && state.hi.on) cube.userData.setDepth?.(g) })
+    return m.depth // en attendant, les fonds de base
+  }
   let current = 'france', localDep = -1
   const T = () => maps[current].terrain
   const centerOf = (i) => (current === 'france' ? data.deps[i].c : maps[current].centers[data.deps[i].code])
@@ -175,7 +185,7 @@ async function start() {
     T().mesh.visible = false
     current = key
     T().mesh.visible = true
-    if (maps[key].depth) cube.userData.setDepth?.(maps[key].depth)
+    if (maps[key].depth) cube.userData.setDepth?.(depthOf(key))
     apply()
   }
   async function enterLocal(dep) {
@@ -186,7 +196,7 @@ async function start() {
       const terrain = buildTerrain({ deps: data.deps, ids: b.subarray(0, n2), idN: zone.n, height: b.subarray(n2, 2 * n2), hN: zone.n })
       terrain.mesh.visible = false
       scene.add(terrain.mesh)
-      maps[key] = { terrain, depth: b.slice(2 * n2, 3 * n2), centers: zone.centers }
+      maps[key] = { terrain, depth: b.slice(2 * n2, 3 * n2), centers: zone.centers, hi: zone.hi && { file: zone.hi.file } }
     }
     const from = data.deps[dep].c
     show(key)
@@ -202,7 +212,9 @@ async function start() {
     shiftCamera(from, data.deps[localDep].c)
     focus = null
   }
-  const ships = buildShips(data.ports, france.isLand)
+  const poofs = buildPoofs()
+  scene.add(poofs.mesh)
+  const ships = buildShips(data.ports, france.isLand, poofs)
   scene.add(ships)
   // Ciel : un relevé à la fois. Changer de relevé reconstruit la couche (quelques centaines d'instances).
   let sky = null
@@ -225,6 +237,7 @@ async function start() {
     ships: { on: true },
     sky: { on: true },
     top: { on: new URLSearchParams(location.search).has('dessus') }, // vue de dessus ; ?dessus y arrive directement
+    hi: { on: false }, // niveau de détail de toute l'application : low poly par défaut, hi poly à la demande
   }
   // Les réglages (interrupteurs, années) sont gardés dans le navigateur d'une visite à l'autre.
   const STORE = 'franceinacube.reglages'
@@ -236,6 +249,8 @@ async function start() {
       if (s.year && data.years[key]?.includes(saved[key]?.year)) s.year = saved[key].year
     }
   } catch { /* stockage indisponible ou illisible : réglages par défaut */ }
+  if (new URLSearchParams(location.search).has('hipoly')) state.hi.on = true // ?hipoly : captures
+  let detail = null, ready = false // ready : l'état de départ est posé, les changements suivants s'animent
   function apply() {
     for (const m of Object.values(maps)) { m.terrain.setCars(carValues(data.deps, state.cars.year)); m.terrain.setPlans(planValues(data.deps, state.plans.year)) }
     if (state.top.on !== top.on) {
@@ -244,7 +259,14 @@ async function start() {
     }
     carsOn.value = state.cars.on ? 1 : 0
     plansOn.value = state.plans.on ? 1 : 0
-    ships.visible = state.ships.on && current === 'france' // les ports sont placés sur la carte de France
+    if (detail !== state.hi.on) { // chaque couche qui a une version détaillée bascule ici
+      detail = state.hi.on
+      ships.userData.setDetail(detail)
+      seaDetail.value = detail ? 1 : 0
+      if (maps[current]?.depth) cube.userData.setDepth?.(depthOf(current))
+    }
+    // les ports sont placés sur la carte de France ; éteinte à l'interrupteur, la flotte disparaît dans des poufs
+    ships.userData.show(state.ships.on && current === 'france', ready && !still && current === 'france')
     if (neighbors) neighbors.visible = current === 'france' // les cartes locales ont leurs propres terres voisines
     if (sky) sky.visible = state.sky.on && current === 'france' // les stations sont celles de la métropole
     try { localStorage.setItem(STORE, JSON.stringify({ ...state, top: undefined })) } catch { /* navigation privée : on ne garde rien */ }
@@ -252,6 +274,7 @@ async function start() {
   const ui = buildUi(data, state, apply, VIEWS, (i) => setView(i), setSky)
   ui.markView(START)
   apply()
+  ready = true
   if (data.sky) { // on arrive sur le dernier relevé ; ?releve=2026-12-13T06 en choisit un autre (captures)
     const want = new URLSearchParams(location.search).get('releve')
     const at = want ? data.sky.times.findIndex((t) => t.time.startsWith(want)) : -1
@@ -345,6 +368,8 @@ async function start() {
     if (neighbors) neighbors.scale.y = relief
     if (sky) { sky.scale.y = relief; sky.position.y = MAP_Y * (1 - relief) } // même étirement que le terrain, autour du niveau de la mer
     sky?.userData.update(dt)
+    poofs.update(dt)
+    ships.userData.update()
     pipeline.render()
   })
 }
@@ -352,21 +377,32 @@ async function start() {
 start().catch((e) => { console.error(e); fatal(`Erreur au démarrage : ${e.message}`) })
 
 // Les îles d'outre-mer ne sont pas à leur vraie place : la profondeur mesurée sous elles est celle du golfe de Gascogne.
-// On leur rend un rivage clair : la profondeur remonte vers 0 à l'approche de leur côte.
+// On leur rend un rivage clair : la profondeur remonte vers 0 à l'approche de leur côte. Même largeur quelle que soit la grille.
 function shoreHalo(depth, n, ids, idN, centers) {
-  const REACH = 0.07, HALO = 7 // rayon de recherche autour du centre (scène), largeur du halo (mailles)
+  const HALO = 0.036, REACH = 0.07 // largeur du halo, rayon autour du centre d'une île (scène)
   const isLand = (i, j) => ids[Math.floor(((j + 0.5) / n) * idN) * idN + Math.floor(((i + 0.5) / n) * idN)] !== 0
-  const land = [], box = []
+  const near = (i, j) => centers.some((c) => Math.hypot(c[0] - ((i + 0.5) / n - 0.5), c[1] - ((j + 0.5) / n - 0.5)) < REACH)
+  // distance (en mailles) à la terre des îles : deux passes de chanfrein, linéaire en taille de grille
+  const dist = new Float32Array(n * n).fill(1e9)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (isLand(i, j) && near(i, j)) dist[j * n + i] = 0
+  const D = Math.SQRT2
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = (i + 0.5) / n - 0.5, z = (j + 0.5) / n - 0.5
-    if (!centers.some((c) => Math.hypot(c[0] - x, c[1] - z) < REACH + HALO / n)) continue
-    if (isLand(i, j)) land.push(i, j)
-    else box.push(i, j)
+    let v = dist[j * n + i]
+    if (i) v = Math.min(v, dist[j * n + i - 1] + 1)
+    if (j) { v = Math.min(v, dist[(j - 1) * n + i] + 1); if (i) v = Math.min(v, dist[(j - 1) * n + i - 1] + D); if (i < n - 1) v = Math.min(v, dist[(j - 1) * n + i + 1] + D) }
+    dist[j * n + i] = v
   }
-  for (let q = 0; q < box.length; q += 2) {
-    let d = HALO
-    for (let k = 0; k < land.length && d > 1; k += 2) d = Math.min(d, Math.hypot(land[k] - box[q], land[k + 1] - box[q + 1]))
-    const t = (d - 1) / (HALO - 1), at = box[q + 1] * n + box[q]
-    depth[at] = Math.min(depth[at], Math.round(255 * t * t))
+  for (let j = n - 1; j >= 0; j--) for (let i = n - 1; i >= 0; i--) {
+    let v = dist[j * n + i]
+    if (i < n - 1) v = Math.min(v, dist[j * n + i + 1] + 1)
+    if (j < n - 1) { v = Math.min(v, dist[(j + 1) * n + i] + 1); if (i < n - 1) v = Math.min(v, dist[(j + 1) * n + i + 1] + D); if (i) v = Math.min(v, dist[(j + 1) * n + i - 1] + D) }
+    dist[j * n + i] = v
+  }
+  const halo = HALO * n
+  for (let q = 0; q < n * n; q++) {
+    const d = dist[q]
+    if (d === 0 || d >= halo || isLand(q % n, (q / n) | 0)) continue
+    const t = Math.max(0, d - 1) / (halo - 1)
+    depth[q] = Math.min(depth[q], Math.round(255 * t * t))
   }
 }

@@ -12,6 +12,7 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
   ]
   if (data.sky) layers.push({ key: 'sky', label: 'Ciel', hint: 'nuages, vent, pluie, brouillard, orage : relevés des stations météo' })
   layers.push({ key: 'top', label: 'Vue de dessus', hint: 'à la verticale, nord en haut, sans perspective : on voit ce que survolent les nuages' })
+  layers.push({ key: 'hi', label: 'Hi poly', hint: 'maillages détaillés (navires) · éteint : low poly, le plus léger' })
   const box = document.getElementById('layers')
   let storm = null, strikes = 0, stormTimer = 0, skyWhen = null, skyRain = null, skyAt = 0
   for (const l of layers) {

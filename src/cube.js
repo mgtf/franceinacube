@@ -1,8 +1,10 @@
 import * as THREE from 'three/webgpu'
-import { color, float, vec2, mix, pow, abs, max, dot, sin, smoothstep, texture, time, normalView, positionViewDirection, positionWorld } from 'three/tsl'
+import { color, float, vec2, vec3, mix, pow, abs, max, dot, sin, normalize, smoothstep, texture, time, uniform, normalView, positionViewDirection, positionWorld } from 'three/tsl'
 import { BLOCK_H, MAP_Y, bitmap } from './shared.js'
 
 // depth : { data: Uint8Array, n } grille de profondeur (0 = rivage, 255 = le plus profond), ou null
+export const seaDetail = uniform(0) // 1 en hi poly : le relief des fonds se lit sous l'eau
+
 export function buildCube(depth = null) {
   const g = new THREE.Group()
 
@@ -40,15 +42,32 @@ export function buildCube(depth = null) {
   // Couleur selon la profondeur réelle (Shom) : lagon turquoise sur le plateau, bleu nuit au-delà du talus.
   let water = mix(color(0x052233), color(0x0d5672), wave.mul(0.7))
   if (depth) {
-    const tex = new THREE.DataTexture(depth.data.slice(), depth.n, depth.n, THREE.RedFormat)
-    g.userData.setDepth = (grid) => { tex.image.data.set(grid); tex.needsUpdate = true } // autre carte, autres fonds
-    tex.magFilter = tex.minFilter = THREE.LinearFilter
-    tex.needsUpdate = true
-    const d = texture(tex, p.add(0.5)).r // 0 rivage → 1 abysses
+    const grid = (data, n) => {
+      const t = new THREE.DataTexture(data.slice(), n, n, THREE.RedFormat)
+      t.magFilter = t.minFilter = THREE.LinearFilter
+      t.needsUpdate = true
+      return t
+    }
+    const texel = uniform(1 / depth.n)
+    const depthMap = texture(grid(depth.data, depth.n), p.add(0.5))
+    // autre carte ou autre niveau de détail : autres fonds, éventuellement une grille d'une autre taille
+    g.userData.setDepth = (data, n = Math.round(Math.sqrt(data.length))) => {
+      const old = depthMap.value
+      if (old.image.width === n) { old.image.data.set(data); old.needsUpdate = true; return }
+      depthMap.value = grid(data, n)
+      texel.value = 1 / n
+      old.dispose()
+    }
+    const d = depthMap.r // 0 rivage → 1 abysses
     let ramp = mix(color(0x3fb8b0), color(0x1a7f9a), smoothstep(0.0, 0.18, d))
     ramp = mix(ramp, color(0x0d4a6e), smoothstep(0.18, 0.45, d))
     ramp = mix(ramp, color(0x061b38), smoothstep(0.45, 0.85, d))
     water = ramp.mul(wave.mul(0.05).add(0.95))
+    // Hi poly : le relief du fond se lit sous l'eau, ombré par une lumière rasante venue du nord-ouest (talus, canyons, bancs).
+    const at = (dx, dz) => depthMap.sample(p.add(0.5).add(vec2(dx, dz).mul(texel))).r // sample() suit la grille quand on la remplace
+    const slope = vec2(at(1, 0).sub(at(-1, 0)), at(0, 1).sub(at(0, -1))).mul(seaDetail.mul(9))
+    const shade = dot(normalize(vec3(slope.x.negate(), 1, slope.y.negate())), normalize(vec3(-0.55, 0.6, -0.55))).div(0.6).clamp(0.55, 1.35)
+    water = water.mul(mix(float(1), shade, seaDetail.mul(0.6)))
   }
   seaMat.colorNode = water.mul(seaGrain.mul(0.14).add(0.93))
   seaMat.emissiveNode = color(0x9fd8ff).mul(graze.mul(0.35))

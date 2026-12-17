@@ -2,12 +2,14 @@
 // Source des fonds et du trait de côte : MNT bathymétriques de façade du Shom (les mailles sans mesure sont des terres).
 // Les archives ne sont pas gardées dans le projet, seulement public/data/local-<zone>.bin (3 grilles N×N : ids, relief, profondeur).
 // usage : node scripts/build-local.mjs antilles=ants.7z guyane=guy.7z reunion=reu.7z mayotte=may.7z   (puis npm run build:data)
+//         node scripts/build-local.mjs --hi antilles=ants.7z …   → public/data/local-<zone>-hi.bin : la profondeur seule, en 512², servie en hi poly
 import { readFile, writeFile, readdir } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
 const root = new URL('..', import.meta.url)
-const N = 192, DEPTH_CAP = 6000, FOREIGN = 255
+const HI = process.argv.includes('--hi')
+const N = HI ? 512 : 192, DEPTH_CAP = 6000, FOREIGN = 255
 const ZONES = {
   // grow : nombre de mailles sur lesquelles une terre collée à un département lui est rattachée (le contour retrouvé est approximatif)
   antilles: { name: 'Petites Antilles', deps: ['971', '972'], grow: 3 },
@@ -79,7 +81,7 @@ const inRing = (x, y, r) => {
 }
 
 const meta = { zones: {}, depZone: {} }
-for (const arg of process.argv.slice(2)) {
+for (const arg of process.argv.slice(2).filter((a) => !a.startsWith('--'))) {
   const [key, archive] = arg.split('=')
   const zone = ZONES[key]
   const tar = spawn('bsdtar', ['-xOf', archive, '*.asc'])
@@ -189,6 +191,13 @@ for (const arg of process.argv.slice(2)) {
   diffuse(dep, () => true, 60)
   const depth = Uint8Array.from(dep, (v) => Math.round(Math.sqrt(Math.min(Math.max(v, 0), 3000) / 3000) * 255)) // même échelle que la métropole
 
+  if (HI) { // seulement les fonds : le terrain et les centres restent ceux de la grille de base
+    const file = `local-${key}-hi.bin`
+    await writeFile(new URL(`public/data/${file}`, root), depth)
+    meta.zones[key] = { hi: { file, n: N } }
+    console.log(`${key} : fonds détaillés ${N}², ${depth.length / 1024} Ko`)
+    continue
+  }
   const file = `local-${key}.bin`
   await writeFile(new URL(`public/data/${file}`, root), Buffer.concat([ids, height, depth]))
   meta.zones[key] = { name: zone.name, file, n: N, km: Math.round(toScene.km), centers }
@@ -197,4 +206,6 @@ for (const arg of process.argv.slice(2)) {
   console.log(`${key} : ${Math.round(toScene.km)} km de côté · terre française ${count((v) => v && v !== FOREIGN)} mailles · terres voisines ${count((v) => v === FOREIGN)} · centres ${JSON.stringify(centers)}`)
 }
 const prev = await readFile(new URL('public/data/local.json', root), 'utf8').then(JSON.parse, () => ({ zones: {}, depZone: {} }))
-await writeFile(new URL('public/data/local.json', root), JSON.stringify({ zones: { ...prev.zones, ...meta.zones }, depZone: { ...prev.depZone, ...meta.depZone } }))
+const zones = { ...prev.zones }
+for (const [key, z] of Object.entries(meta.zones)) zones[key] = { ...prev.zones[key], ...z } // une passe garde ce que l'autre a écrit
+await writeFile(new URL('public/data/local.json', root), JSON.stringify({ zones, depZone: { ...prev.depZone, ...meta.depZone } }))

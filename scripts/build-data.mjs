@@ -210,6 +210,7 @@ for (const p of [...byPort.values()].sort((a, b) => b.n - a.n)) {
 // ---------- 5. sortie ----------
 const localMeta = await readFile(new URL('public/data/local.json', root), 'utf8').then(JSON.parse, () => null)
 const depthMeta = await readFile(new URL('public/data/depth.json', root), 'utf8').then(JSON.parse, () => null)
+const depthHiMeta = await readFile(new URL('public/data/depth-hi.json', root), 'utf8').then(JSON.parse, () => null) // version détaillée (hi poly)
 // ---------- 4. relief : altitude moyenne des communes → grille H_N×H_N ----------
 const H_N = 192
 const altByInsee = new Map()
@@ -287,6 +288,7 @@ const out = {
     ids: { file: 'depid.bin', n: ID_N }, height: { file: 'height.bin', n: H_N, altMax: Math.round(altMax) },
     // profondeurs : produites à part par scripts/build-depth.mjs (archives Shom trop lourdes pour être gardées)
     ...(depthMeta ? { depth: depthMeta } : {}),
+    ...(depthHiMeta ? { depthHi: depthHiMeta } : {}),
   },
   local: localMeta, // cartes locales d'outre-mer, produites par scripts/build-local.mjs
   proj: { k: K, scale, cx, cy }, // lon/lat → scène, pour les scripts qui ajoutent des grilles
@@ -300,8 +302,8 @@ await writeFile(new URL('public/data/height.bin', root), height)
 
 // Profondeurs : depth.bin a été calculé avec les terres d'alors. Si des îles ont bougé depuis, leur ancien rivage
 // (profondeur 0 hors de toute terre) et son halo sont effacés, puis comblés depuis la mer voisine.
-if (depthMeta) {
-  const D = depthMeta.n, url = new URL(`public/data/${depthMeta.file}`, root)
+for (const meta of [depthMeta, depthHiMeta].filter(Boolean)) {
+  const D = meta.n, url = new URL(`public/data/${meta.file}`, root)
   const depth = new Uint8Array(await readFile(url))
   const isLand = (q) => ids[Math.floor((((q / D) | 0) + 0.5) / D * ID_N) * ID_N + Math.floor(((q % D) + 0.5) / D * ID_N)] !== 0
   const around = (q, r, fn) => {
@@ -313,10 +315,10 @@ if (depthMeta) {
   for (let q = 0; q < D * D; q++) {
     if (depth[q] !== 0 || isLand(q)) continue
     let coast = false
-    around(q, 2, (k) => { if (isLand(k)) coast = true })
+    around(q, Math.max(2, Math.round(D / 96)), (k) => { if (isLand(k)) coast = true })
     if (coast) continue // vrai rivage, à la précision de la grille
     ghosts++
-    around(q, 8, (k) => { if (!isLand(k)) hole[k] = 1 })
+    around(q, Math.round(D / 24), (k) => { if (!isLand(k)) hole[k] = 1 })
   }
   for (let pass = 0; ghosts && pass < 400; pass++) {
     const fill = []
@@ -330,7 +332,7 @@ if (depthMeta) {
     for (let k = 0; k < fill.length; k += 2) { depth[fill[k]] = fill[k + 1]; hole[fill[k]] = 0 }
   }
   if (ghosts) await writeFile(url, depth)
-  console.log(`profondeurs         ${ghosts} mailles d'anciens rivages effacées`)
+  console.log(`profondeurs ${meta.file.padEnd(12)} ${ghosts} mailles d'anciens rivages effacées`)
 }
 
 console.log(`départements        ${deps.length}  (grille ${ID_N}², plus petit : ${Math.min(...deps.map((d) => d.cells))} cellules)`)

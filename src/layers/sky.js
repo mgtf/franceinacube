@@ -36,7 +36,7 @@ export function demoSky(frame) {
 // Motifs des flocons : 4 taches floues de 64×64 dans une image de 128×128 à un canal, calculée au démarrage (aucun fichier).
 // Chaque tache est un disque dégradé rongé par un bruit à quatre octaves : bord irrégulier, cœur plein.
 let atlas = null
-function puffAtlas() {
+export function puffAtlas() {
   if (atlas) return atlas
   const N = 64, data = new Uint8Array(4 * N * N)
   const hash = (x, y, s) => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1274126177); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967296 }
