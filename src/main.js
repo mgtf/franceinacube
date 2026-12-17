@@ -159,6 +159,16 @@ async function start() {
   const nbGrid = nbMeta && { ...nbMeta, bin: await bin(nbMeta.file) }
   const france = buildTerrain({ deps: data.deps, ids, idN: data.grids.ids.n, height, hN: data.grids.height.n, outside: nbGrid && neighborAlt(nbGrid, data.grids.height.altMax) })
   scene.add(france.mesh)
+  // Relief fin de la vue Dedans (BD ALTI, 1024², 1 Mo) : chargé la première fois qu'on y entre, puis gardé.
+  let fineLoad = null
+  const wantFine = () => view.index === 2 && current === 'france' && data.grids.heightHi
+  function fineTerrain(dt) {
+    if (wantFine() && !fineLoad) {
+      const g = data.grids.heightHi
+      fineLoad = bin(g.file).then((grid) => france.setFine({ grid, n: g.n, cap: g.capMeters, altMax: data.grids.height.altMax }))
+    }
+    france.updateFine(dt, !!wantFine(), view.target.x, view.target.z, still)
+  }
   const neighbors = nbGrid ? buildNeighbors(nbGrid, data.grids.height.altMax, france, data.deps.filter((d) => d.code.length > 2).map((d) => d.c)) : null
   if (neighbors) scene.add(neighbors)
 
@@ -257,6 +267,7 @@ async function start() {
     if (detail === hiPoly()) return
     detail = hiPoly() // chaque couche qui a une version détaillée bascule ici
     ships.userData.setDetail(detail)
+    france.setDetail(detail) // terrain fin : plus de sommets
     seaDetail.value = detail ? 1 : 0
     if (maps[current]?.depth) cube.userData.setDepth?.(depthOf(current))
   }
@@ -388,6 +399,7 @@ async function start() {
     sky?.userData.update(dt)
     poofs.update(dt)
     syncDetail() // la vue peut changer à la molette, au pincement, au toucher
+    fineTerrain(dt)
     fade(dt)
     ships.userData.update()
     pipeline.render()

@@ -21,6 +21,16 @@
     "unzip": "*.dbf"
   },
   {
+    "id": "relief-fin",
+    "role": "Relief détaillé de la vue Dedans",
+    "title": "BD Alti métro (BD ALTI® v2.2, 75 m, Lambert 93)",
+    "publisher": "IGN, déposé par un particulier",
+    "licence": "Licence Ouverte",
+    "page": "https://www.data.gouv.fr/datasets/bd-alti-metro",
+    "url": "https://static.data.gouv.fr/resources/bd-alti-metro/20201207-090718/bdaltiv2-2-0-75m-asc-lamb93-ign69-france-2020-09-30.7z",
+    "external": "Archive de 184 Mo non gardée : télécharger à part, puis `node scripts/build-relief.mjs <archive>` (ou `npm run relief -- <archive>`) ; seul public/data/height-hi.bin est gardé dans le projet."
+  },
+  {
     "id": "profondeurs",
     "role": "Couleur de la mer (profondeur) et cartes locales d'outre-mer (fonds et terres voisines)",
     "title": "MNT bathymétriques de façade HOMONIM (Atlantique, Golfe du Lion - Côte d'Azur, Corse, Guadeloupe et Martinique, Guyane, La Réunion, Mayotte)",

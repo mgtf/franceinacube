@@ -5,9 +5,9 @@ Une maquette 3D de la France dans un cube, construite avec des données ouvertes
 ## Règles du projet
 
 - **Données** : uniquement data.gouv.fr. Chaque jeu est déclaré dans `datasets.json` (page, URL, licence), stocké brut dans `data/raw/`, puis transformé par `scripts/build-data.mjs`. Rien de dessiné à la main ne remplace une donnée.
-- **Données lourdes** : quand le seul jeu disponible est gros mais statique (profondeurs marines du Shom, ~590 Mo), on le télécharge hors du projet, on l'aplatit à l'échelle de la scène, et on ne garde que le fichier produit (`scripts/build-depth.mjs` → `public/data/depth.bin`, 192², 36 Ko ; avec `--hi` → `depth-hi.bin`, 512², 256 Ko, servi seulement en hi poly).
+- **Données lourdes** : quand le seul jeu disponible est gros mais statique (profondeurs marines du Shom, ~590 Mo), on le télécharge hors du projet, on l'aplatit à l'échelle de la scène, et on ne garde que le fichier produit (`scripts/build-depth.mjs` → `public/data/depth.bin`, 192², 36 Ko ; avec `--hi` → `depth-hi.bin`, 512², 256 Ko, servi seulement en hi poly). De même pour le relief détaillé de la BD ALTI de l'IGN, 184 Mo (`scripts/build-relief.mjs` → `public/data/height-hi.bin`, 1024², 1 Mo, servi seulement en vue Dedans).
 - **Choix des jeux** : tirage au sort légèrement pondéré (`scripts/draw.mjs`), pas par importance du thème. On garde les jeux petits et parlants.
-- **Fond de carte** : le relief réel, volontairement amplifié pour être lisible et ludique. L'amplification diminue quand on s'approche : pleine en vue Cube, environ 0,8 en Carte, 0,3 en Dedans. Les départements sont une texture d'identifiants, pas des maillages.
+- **Fond de carte** : le relief réel, volontairement amplifié pour être lisible et ludique. L'amplification diminue quand on s'approche : pleine en vue Cube, environ 0,8 en Carte, 0,3 en Dedans. Les départements sont une texture d'identifiants, pas des maillages. En vue Dedans, une pièce de terrain fin (environ 680 km de côté) se pose autour du point visé : la forme d'ensemble reste celle du maillage de base, et le détail mesuré (vallées, crêtes) s'y ajoute, moins amplifié pour ne pas faire d'aiguilles. Il monte en douceur à l'arrivée, son bord rejoint le maillage de base sans couture, et la pièce se recentre quand on déplace la carte.
 - **Outre-mer** : les cinq îles sont posées au large, dans le golfe de Gascogne, loin des côtes et de l'Espagne (`OFFSHORE` dans `scripts/build-data.mjs`). Leurs ports et leurs navires suivent. Autour d'elles, la profondeur remonte vers le rivage pour dessiner un halo clair (`shoreHalo` dans `src/main.js`), puisque le fond mesuré à cet endroit est celui du golfe.
 - **Mer** : couleur selon la profondeur mesurée, une seule houle très légère. Pas de motif qui se déplace sur l'eau.
 - **Coffrage** : des planches épaisses entourent le bloc, leur chant dépasse juste de l'eau (`src/cube.js`).
@@ -18,8 +18,8 @@ Une maquette 3D de la France dans un cube, construite avec des données ouvertes
 
 ## Contraintes mobile
 
-- **Géométrie** : un maillage par couche, peu de faces. Terrain 192×192 sommets, coques de navire de 7 faces, tout le reste instancié.
-- **Niveau de détail** : un interrupteur général, low poly par défaut (c'est la version mobile), hi poly à la demande. La vue Cube est toujours en low poly, et l'interrupteur n'y est pas proposé. Une couche qui a une version détaillée la branche dans `apply()` de `src/main.js` ; aujourd'hui les navires (coque de 7 faces, ou carène lissée avec pont, timonerie et mât) et les fonds marins, de la France comme des cartes locales (grille de 512² chargée à la première demande, relief du fond ombré sous l'eau). `?hipoly` y arrive directement.
+- **Géométrie** : un maillage par couche, peu de faces. Terrain 192×192 sommets, plus en vue Dedans une pièce fine de 301² sommets (401² en hi poly), coques de navire de 7 faces, tout le reste instancié.
+- **Niveau de détail** : un interrupteur général, low poly par défaut (c'est la version mobile), hi poly à la demande. La vue Cube est toujours en low poly, et l'interrupteur n'y est pas proposé. Une couche qui a une version détaillée la branche dans `apply()` de `src/main.js` ; aujourd'hui les navires (coque de 7 faces, ou carène lissée avec pont, timonerie et mât) et les fonds marins, de la France comme des cartes locales (grille de 512² chargée à la première demande, relief du fond ombré sous l'eau), et la pièce de terrain fin de la vue Dedans. `?hipoly` y arrive directement.
 - **Shaders** : légers, sans raymarching ni passe lourde. Les nuages l'illustrent : des flocons flous tournés vers la caméra, tirés d'une image de 128×128 calculée au démarrage, dont la superposition fait le volume. Un seul bitmap 8×8 généré en code habille la scène.
 - **Textures et fichiers** : petits et binaires (`depid.bin` 256 Ko, `height.bin` 36 Ko, `france.json` ~30 Ko). Pas d'image lourde.
 - **Sélection** : par calcul dans le champ de hauteur (`france.pick`), jamais par lancer de rayon sur tous les triangles.
@@ -30,7 +30,7 @@ Une maquette 3D de la France dans un cube, construite avec des données ouvertes
 - **Calques qui s'éteignent** : rien ne disparaît d'un coup. Les navires s'effacent en un dixième de seconde dans un petit nuage translucide qui gonfle vite autour d'eux, puis s'étale et se dissipe doucement en près d'une seconde, sans flash (`src/poof.js` : un seul maillage instancié de flocons, les motifs des nuages). Les nuages partent chacun à leur moment et à leur manière, en moins d'une seconde, d'un mouvement amorti : vif au départ, très doux à la fin : dissous par les bords, emportés par le vent, montant en s'étalant, ou effondrés flocon par flocon, et leur ombre part avec eux (`exitOf` dans `src/layers/sky.js`). Le vent, la pluie, le brouillard, les éclairs, la couleur des départements et le réseau des plans de mobilité s'effacent en fondu (`fade()` dans `src/main.js`). Rallumer un calque le fait revenir de la même façon.
 - **Ciel** : habillage de jeu vidéo tiré des relevés SYNOP (`npm run sky`, à la main → `public/data/sky.json`) : nuages en flocons placés à la hauteur de base mesurée (bas = nappe, haut = voile), chevrons de vent, pluie, nappes de brouillard, éclairs. Le fichier garde les 24 derniers relevés (trois jours) ; deux boutons remontent le temps. Les précipitations suivent le type donné par le relevé (bruine, pluie, averse, neige) et les millimètres par heure. `?meteo=demo` ajoute tous les types et un orage pour voir les effets. Le ciel colle au relevé : pas de pluie, d'orage ni d'éclair sans station qui le mesure ; le témoin de l'interface dit s'il y a des orages.
 - **Vue de dessus** : un interrupteur fait monter la même caméra à la verticale, nord en haut, avec 3° d'ouverture vue de très loin : pas de perspective sensible, sans seconde caméra. Les crans de vue restent les mêmes. `?dessus` y arrive directement.
-- **Interface** : rudimentaire. Interrupteurs et boutons, aucune case à cocher ni liste déroulante.
+- **Interface** : rudimentaire. Interrupteurs et boutons, aucune case à cocher ni liste déroulante. Un calque éteint ne montre que son interrupteur : années, légende et relevé n'apparaissent qu'une fois allumé.
 
 ## Commandes
 
@@ -41,6 +41,7 @@ npm run dev          # serveur local
 npm run build        # build de production
 npm run sky          # dernier relevé météo → public/data/sky.json (à relancer à la main)
 npm run neighbors    # relief des pays voisins → public/data/neighbors.bin (à la main)
+npm run relief -- <archive BD ALTI>   # relief détaillé de la vue Dedans → public/data/height-hi.bin (à la main)
 npm run draw         # tirage au sort de nouveaux jeux
 ```
 

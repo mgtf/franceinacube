@@ -211,6 +211,7 @@ for (const p of [...byPort.values()].sort((a, b) => b.n - a.n)) {
 const localMeta = await readFile(new URL('public/data/local.json', root), 'utf8').then(JSON.parse, () => null)
 const depthMeta = await readFile(new URL('public/data/depth.json', root), 'utf8').then(JSON.parse, () => null)
 const depthHiMeta = await readFile(new URL('public/data/depth-hi.json', root), 'utf8').then(JSON.parse, () => null) // version détaillée (hi poly)
+const heightHiMeta = await readFile(new URL('public/data/height-hi.json', root), 'utf8').then(JSON.parse, () => null) // relief de la vue Dedans
 // ---------- 4. relief : altitude moyenne des communes → grille H_N×H_N ----------
 const H_N = 192
 const altByInsee = new Map()
@@ -289,6 +290,8 @@ const out = {
     // profondeurs : produites à part par scripts/build-depth.mjs (archives Shom trop lourdes pour être gardées)
     ...(depthMeta ? { depth: depthMeta } : {}),
     ...(depthHiMeta ? { depthHi: depthHiMeta } : {}),
+    // relief détaillé de la vue Dedans : produit à part par scripts/build-relief.mjs (BD ALTI de l'IGN)
+    ...(heightHiMeta ? { heightHi: heightHiMeta } : {}),
   },
   local: localMeta, // cartes locales d'outre-mer, produites par scripts/build-local.mjs
   proj: { k: K, scale, cx, cy }, // lon/lat → scène, pour les scripts qui ajoutent des grilles

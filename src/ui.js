@@ -22,7 +22,8 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
     row.className = 'layer'
     const sw = Object.assign(document.createElement('button'), { type: 'button', className: 'switch', textContent: l.label })
     sw.setAttribute('role', 'switch')
-    const sync = () => sw.setAttribute('aria-checked', state[l.key].on)
+    // calque éteint : seul l'interrupteur reste, le détail en dessous (années, légende, relevé) est masqué
+    const sync = () => { sw.setAttribute('aria-checked', state[l.key].on); row.classList.toggle('off', !state[l.key].on) }
     sw.onclick = () => { state[l.key].on = !state[l.key].on; sync(); onChange() }
     sync()
     row.append(sw)
