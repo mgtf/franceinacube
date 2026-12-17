@@ -1,0 +1,115 @@
+[
+  {
+    "id": "departements",
+    "role": "Fond de carte",
+    "title": "Contours des communes de France simplifié, avec régions et départements d'outre-mer rapprochés",
+    "publisher": "icem7",
+    "licence": "Licence Ouverte 2.0",
+    "page": "https://www.data.gouv.fr/datasets/contours-des-communes-de-france-simplifie-avec-regions-et-departement-doutre-mer-rapproches",
+    "url": "https://static.data.gouv.fr/resources/contours-des-communes-de-france-simplifie-avec-regions-et-departement-doutre-mer-rapproches/20210523-142601/a-dep2021.json",
+    "file": "a-dep2021.json"
+  },
+  {
+    "id": "altitude",
+    "role": "Relief (altitude moyenne par commune)",
+    "title": "Centre bourg des communes « GEOFLA »",
+    "publisher": "contribution individuelle, données IGN GEOFLA 2016",
+    "licence": "ODbL",
+    "page": "https://www.data.gouv.fr/datasets/centre-bourg-des-communes-geofla",
+    "url": "https://static.data.gouv.fr/resources/centre-bourg-des-communes-geofla/20180615-183252/GEOFLA_2-2_COMMUNE_ChefLieu_FR_2016-06-28.zip",
+    "file": "geofla-chef-lieu.zip",
+    "unzip": "*.dbf"
+  },
+  {
+    "id": "profondeurs",
+    "role": "Couleur de la mer (profondeur) et cartes locales d'outre-mer (fonds et terres voisines)",
+    "title": "MNT bathymétriques de façade HOMONIM (Atlantique, Golfe du Lion - Côte d'Azur, Corse, Guadeloupe et Martinique, Guyane, La Réunion, Mayotte)",
+    "publisher": "Shom",
+    "licence": "Licence Ouverte 2.0",
+    "page": "https://www.data.gouv.fr/datasets/mnt-bathymetrique-de-facade-atlantique-projet-homonim-1",
+    "url": "https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup/MNT_ATL100m_HOMONIM_PBMA_4326_PACK_DL/prepackage/MNT_FACADE_ATLANTIQUE_HOMONIM_NM/file/MNT_FACADE_ATLANTIQUE_HOMONIM_NM.7z",
+    "urls": [
+      "https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup/MNT_ATL100m_HOMONIM_PBMA_4326_PACK_DL/prepackage/MNT_FACADE_ATLANTIQUE_HOMONIM_NM/file/MNT_FACADE_ATLANTIQUE_HOMONIM_NM.7z",
+      "https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup/MNT_MED100m_GDL_CA_HOMONIM_PBMA_4326_PACK_DL/prepackage/MNT_FACADE_GDL-CA_HOMONIM_NM/file/MNT_FACADE_GDL-CA_HOMONIM_NM.7z",
+      "https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup/MNT_MED100m_CORSE_HOMONIM_PBMA_4326_PACK_DL/prepackage/MNT_FACADE_CORSE_HOMONIM_NM/file/MNT_FACADE_CORSE_HOMONIM_NM.7z",
+      "https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup/MNT_ANTS100m_HOMONIM_PACK_DL/prepackage/MNT_FACADE_ANTS_HOMONIM_NM/file/MNT_FACADE_ANTS_HOMONIM_NM.7z",
+      "https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup/MNT_GUY100m_HOMONIM_PACK_DL/prepackage/MNT_FACADE_GUYANE_HOMONIM_NM/file/MNT_FACADE_GUYANE_HOMONIM_NM.7z",
+      "https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup/MNT_REU100m_HOMONIM_PACK_DL/prepackage/MNT_FACADE_REUNION_HOMONIM_NM/file/MNT_FACADE_REUNION_HOMONIM_NM.7z",
+      "https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup/MNT_MAY100m_HOMONIM_PACK_DL/prepackage/MNT_FACADE_MAYOTTE_HOMONIM_NM/file/MNT_FACADE_MAYOTTE_HOMONIM_NM.7z"
+    ],
+    "external": "Archives de ~790 Mo non gardées : télécharger à part, puis `node scripts/build-depth.mjs <archives métropole>` et `node scripts/build-local.mjs antilles=… guyane=… reunion=… mayotte=…` ; seuls public/data/depth.bin et local-*.bin sont gardés dans le projet."
+  },
+  {
+    "id": "regions",
+    "role": "Noms des régions",
+    "title": "Contours des communes de France simplifié, avec régions et départements d'outre-mer rapprochés",
+    "publisher": "icem7",
+    "licence": "Licence Ouverte 2.0",
+    "page": "https://www.data.gouv.fr/datasets/contours-des-communes-de-france-simplifie-avec-regions-et-departement-doutre-mer-rapproches",
+    "url": "https://static.data.gouv.fr/resources/contours-des-communes-de-france-simplifie-avec-regions-et-departement-doutre-mer-rapproches/20210108-093655/reg2020.csv",
+    "file": "reg2020.csv"
+  },
+  {
+    "id": "communes-centroides",
+    "role": "Aide au build (placement des ports), jamais envoyé au navigateur",
+    "title": "Centroïdes des communes avec Droms rapprochés",
+    "publisher": "icem7",
+    "licence": "Licence Ouverte 2.0",
+    "page": "https://www.data.gouv.fr/datasets/contours-des-communes-de-france-simplifie-avec-regions-et-departement-doutre-mer-rapproches",
+    "url": "https://static.data.gouv.fr/resources/contours-des-communes-de-france-simplifie-avec-regions-et-departement-doutre-mer-rapproches/20210523-102812/p-com2021.json",
+    "file": "p-com2021.json"
+  },
+  {
+    "id": "voitures",
+    "role": "Hauteur des tuiles",
+    "drawRank": 2,
+    "title": "Part des ménages disposant au moins d'une voiture (taux de motorisation)",
+    "publisher": "Ecolab",
+    "licence": "Licence Ouverte",
+    "page": "https://www.data.gouv.fr/datasets/part-des-menages-disposant-au-moins-dune-voiture-taux-de-motorisation",
+    "url": "https://static.data.gouv.fr/resources/part-des-menages-disposant-au-moins-dune-voiture-taux-de-motorisation/20260203-155006/part-des-menages-disposant-au-moins-dune-voiture-taux-de-motorisation-departement.csv",
+    "file": "voitures-departement.csv"
+  },
+  {
+    "id": "plans-mobilite",
+    "role": "Surface des tuiles",
+    "drawRank": 5,
+    "title": "Part des communes couvertes par un plan de mobilité (PDM) ou un plan de mobilité simplifié (PDMS)",
+    "publisher": "Ecolab",
+    "licence": "ODbL",
+    "page": "https://www.data.gouv.fr/datasets/part-des-communes-du-territoire-qui-sont-couvertes-par-un-plan-de-mobilite-pdm-ou-par-un-plan-de-mobilite-simplifie-pdms",
+    "url": "https://static.data.gouv.fr/resources/part-des-communes-du-territoire-qui-sont-couvertes-par-un-plan-de-mobilite-pdm-ou-par-un-plan-de-mobilite-simplifie-pdms/20260203-155046/part-des-communes-du-territoire-qui-sont-couvertes-par-un-plan-de-mobilite-pdm-ou-par-un-plan-de-mobilite-simplifie-pdms-departement.csv",
+    "file": "plans-mobilite-departement.csv"
+  },
+  {
+    "id": "navires",
+    "role": "Flotte sur la mer",
+    "drawRank": 11,
+    "title": "Registre des navires professionnels français",
+    "publisher": "Ministère de la Transition écologique",
+    "licence": "Licence Ouverte",
+    "page": "https://www.data.gouv.fr/datasets/registre-des-navires-professionnels-francais",
+    "url": "https://static.data.gouv.fr/resources/registre-des-navires-professionnels-francais/20191113-151520/registre-navire-pro-13112019.csv",
+    "file": "registre-navire-pro-13112019.csv"
+  },
+  {
+    "id": "ciel",
+    "role": "Ciel observé : nuages, vent, pluie, brouillard, orage",
+    "title": "Archive Synop OMM",
+    "publisher": "Météo-France",
+    "licence": "Licence Ouverte 2.0",
+    "page": "https://www.data.gouv.fr/datasets/archive-synop-omm",
+    "url": "https://meteofrance.s3.sbg.io.cloud.ovh.net/data/OBS/SYNOP/synop_<année>.csv.gz",
+    "external": "Fichier annuel de ~32 Mo lu en flux, non gardé : `npm run sky` écrit public/data/sky.json avec la dernière observation. À relancer à la main pour rafraîchir."
+  },
+  {
+    "id": "voisins",
+    "role": "Relief des pays voisins, en fil de fer autour de la France",
+    "title": "Fond de plan relief et surfaces en eau - Europe",
+    "publisher": "DataGrandEst",
+    "licence": "Non spécifiée",
+    "page": "https://www.data.gouv.fr/datasets/fr-236700019-eudem30-terr-eau-2013-7",
+    "url": "https://www.datagrandest.fr/geoserver/ref/wms (couche REF_EUDEM30_COL_2013_TIFLZW_ETRS80)",
+    "external": "Image du relief colorisé par altitude (d'après EU-DEM), demandée au serveur de cartes : `npm run neighbors` retrouve l'altitude à partir de la teinte, calée sur la France, et écrit public/data/neighbors.bin. Altitudes estimées ; rien au sud du 40e parallèle."
+  }
+]

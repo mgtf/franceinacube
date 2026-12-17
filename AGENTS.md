@@ -1,0 +1,51 @@
+# France in a Cube
+
+Une maquette 3D de la France dans un cube, construite avec des données ouvertes de data.gouv.fr. **La finalité est un jeu mobile** : chaque choix se juge d'abord sur un téléphone.
+
+## Règles du projet
+
+- **Données** : uniquement data.gouv.fr. Chaque jeu est déclaré dans `datasets.json` (page, URL, licence), stocké brut dans `data/raw/`, puis transformé par `scripts/build-data.mjs`. Rien de dessiné à la main ne remplace une donnée.
+- **Données lourdes** : quand le seul jeu disponible est gros mais statique (profondeurs marines du Shom, ~590 Mo), on le télécharge hors du projet, on l'aplatit à l'échelle de la scène, et on ne garde que le fichier produit (`scripts/build-depth.mjs` → `public/data/depth.bin`, 36 Ko).
+- **Choix des jeux** : tirage au sort légèrement pondéré (`scripts/draw.mjs`), pas par importance du thème. On garde les jeux petits et parlants.
+- **Fond de carte** : le relief réel, volontairement amplifié pour être lisible et ludique. L'amplification diminue quand on s'approche : pleine en vue Cube, environ 0,8 en Carte, 0,4 en Dedans. Les départements sont une texture d'identifiants, pas des maillages.
+- **Outre-mer** : les cinq îles sont posées au large, dans le golfe de Gascogne, loin des côtes et de l'Espagne (`OFFSHORE` dans `scripts/build-data.mjs`). Leurs ports et leurs navires suivent. Autour d'elles, la profondeur remonte vers le rivage pour dessiner un halo clair (`shoreHalo` dans `src/main.js`), puisque le fond mesuré à cet endroit est celui du golfe.
+- **Mer** : couleur selon la profondeur mesurée, une seule houle très légère. Pas de motif qui se déplace sur l'eau.
+- **Coffrage** : des planches épaisses entourent le bloc, leur chant dépasse juste de l'eau (`src/cube.js`).
+- **Éclairage** : celui d'une sculpture au musée. Dans la simulation, le cube fait 2 m de côté (1 unité = 2 m) : une grande table de consultation au milieu d'une salle au sol de pierre. Une verrière zénithale froide et douce, seule à porter des ombres, et trois projecteurs chauds sur rail à 4,80 m (principal, débouchage, contre-jour). Chaque lumière est légèrement volumétrique : un cône additif à peine visible, sans raymarching (`src/lights.js`).
+- **Pays voisins** : leur relief en fil de fer autour de la France, qui s'efface sur environ 500 km puis disparaît (`npm run neighbors` → `public/data/neighbors.bin`). Altitudes estimées d'après la teinte d'un fond de relief, calées sur la France. Aux frontières terrestres, le terrain de la France s'arrête net, sans falaise. Rien autour des îles d'outre-mer, qui ne sont pas à leur vraie place.
+- **Rendu** : WebGPU uniquement (three.js, TSL), sans repli WebGL. Une seule caméra, toujours tournée vers le cube.
+- **Langue** : on travaille en français. Pas d'historique dans les documents pendant le prototypage : on décrit l'état voulu.
+
+## Contraintes mobile
+
+- **Géométrie** : un maillage par couche, peu de faces. Terrain 192×192 sommets, coques de navire de 7 faces, tout le reste instancié.
+- **Shaders** : légers, sans raymarching ni passe lourde. Les nuages l'illustrent : des flocons flous tournés vers la caméra, tirés d'une image de 128×128 calculée au démarrage, dont la superposition fait le volume. Un seul bitmap 8×8 généré en code habille la scène.
+- **Textures et fichiers** : petits et binaires (`depid.bin` 256 Ko, `height.bin` 36 Ko, `france.json` ~30 Ko). Pas d'image lourde.
+- **Sélection** : par calcul dans le champ de hauteur (`france.pick`), jamais par lancer de rayon sur tous les triangles.
+- **Entrées** : tout doit marcher au doigt. Toucher = sélectionner, glisser = tourner, pincer = changer de vue, glisser à deux doigts = déplacer la carte (à la souris : clic droit ou Maj + glisser ; au clavier : les flèches). Le déplacement vaut en vue Carte et Dedans, le point visé ne quitte pas le plateau, et la vue Cube recentre. Le survol n'existe qu'à la souris.
+- **Cartes locales** : toucher une île d'outre-mer remplace la carte de France par la carte de sa zone (`scripts/build-local.mjs` → `public/data/local-*.bin`), l'île restant au même endroit de l'écran. Un cran en arrière ramène à la France.
+- **Navigation** : des vues fixes par crans (Cube, Carte, Dedans), pas de zoom libre. « Dedans » est le zoom maximal : un élément sélectionné au centre, avec ses voisins.
+- **Ambiance** : la scène est animée mais toujours « zen ». Mouvements lents et discrets, effets légers (instances + shader, pas de particules par milliers), événements vifs rares : un éclair toutes les 12 à 25 secondes au plus, jamais de clignotement continu.
+- **Ciel** : habillage de jeu vidéo tiré des relevés SYNOP (`npm run sky`, à la main → `public/data/sky.json`) : nuages en flocons placés à la hauteur de base mesurée (bas = nappe, haut = voile), chevrons de vent, pluie, nappes de brouillard, éclairs. Le fichier garde les 24 derniers relevés (trois jours) ; deux boutons remontent le temps. Les précipitations suivent le type donné par le relevé (bruine, pluie, averse, neige) et les millimètres par heure. `?meteo=demo` ajoute tous les types et un orage pour voir les effets. Le ciel colle au relevé : pas de pluie, d'orage ni d'éclair sans station qui le mesure ; le témoin de l'interface dit s'il y a des orages.
+- **Vue de dessus** : un interrupteur fait monter la même caméra à la verticale, nord en haut, avec 3° d'ouverture vue de très loin : pas de perspective sensible, sans seconde caméra. Les crans de vue restent les mêmes. `?dessus` y arrive directement.
+- **Interface** : rudimentaire. Interrupteurs et boutons, aucune case à cocher ni liste déroulante.
+
+## Commandes
+
+```
+npm run fetch        # télécharge les jeux de datasets.json dans data/raw/
+npm run build:data   # data/raw/ → public/data/
+npm run dev          # serveur local
+npm run build        # build de production
+npm run sky          # dernier relevé météo → public/data/sky.json (à relancer à la main)
+npm run neighbors    # relief des pays voisins → public/data/neighbors.bin (à la main)
+npm run draw         # tirage au sort de nouveaux jeux
+```
+
+`?fixe` dans l'URL coupe les animations (captures) ; `?fixe&dep=2B` arrive centré sur un département. `?releve=2026-12-13T06` choisit un relevé météo. `?vue=cube` (ou `carte`, `dedans`) choisit la vue d'arrivée.
+
+## Ajouter une couche
+
+1. Une entrée dans `datasets.json`.
+2. Une étape dans `scripts/build-data.mjs`, qui écrit dans `france.json` ou dans un fichier binaire.
+3. Un module dans `src/layers/`, branché dans `src/main.js` et déclaré dans `src/ui.js`.

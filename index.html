@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>La France dans un cube</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #06080d; color: #dfe7ee; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  canvas { display: block; position: fixed; inset: 0; touch-action: none; }
+  #panel { position: fixed; top: 18px; left: 18px; width: 250px; padding: 14px 16px; background: rgba(10, 14, 22, .72); border: 1px solid rgba(255, 255, 255, .09); border-radius: 10px; backdrop-filter: blur(8px); }
+  #panel h1 { margin: 0 0 2px; font-size: 16px; font-weight: 600; letter-spacing: .01em; }
+  #panel p { margin: 0 0 10px; color: #8fa0b2; }
+  .layer { padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, .07); }
+  .layer small { display: block; margin-top: 4px; color: #8fa0b2; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .switch { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; background: none; border: 0; text-align: left; }
+  .switch::before { content: ""; flex: none; width: 30px; height: 16px; border-radius: 8px; background: #2a3442 radial-gradient(circle at 8px 8px, #8fa0b2 5px, transparent 6px); transition: background-color .15s; }
+  .switch[aria-checked="true"]::before { background: #f2c14e radial-gradient(circle at 22px 8px, #10151d 5px, transparent 6px); }
+  .switch[aria-checked="false"] { color: #8fa0b2; }
+  .legend { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; color: #8fa0b2; }
+  .legend i { flex: 1; height: 8px; border-radius: 4px; }
+  .storm { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; color: #8fa0b2; }
+  .storm i { width: 9px; height: 9px; border-radius: 50%; background: #4b5868; flex: none; }
+  .storm.none i { background: none; border: 1px solid #4b5868; }
+  .storm.flash { color: #fff; }
+  .storm.flash i { animation: storm 0.4s steps(2, jump-none) 4; }
+  @keyframes storm { from { background: #ffe37a; box-shadow: 0 0 8px 2px #ffe37a; } to { background: #4b5868; box-shadow: none; } }
+  .years { display: flex; gap: 4px; margin-top: 6px; }
+  .years button { flex: 1; padding: 2px 0; background: #141b27; border: 1px solid rgba(255, 255, 255, .14); border-radius: 5px; color: #8fa0b2; }
+  .years button[aria-pressed="true"] { background: #f2c14e; border-color: #f2c14e; color: #10151d; font-weight: 600; }
+  .years button:disabled { opacity: .4; cursor: not-allowed; }
+  button:focus-visible { outline: 2px solid #9fd8ff; outline-offset: 2px; }
+  #tip { position: fixed; pointer-events: none; display: none; max-width: 260px; padding: 8px 10px; background: rgba(10, 14, 22, .92); border: 1px solid rgba(255, 255, 255, .14); border-radius: 8px; }
+  #tip b { display: block; font-size: 14px; }
+  #tip span { color: #8fa0b2; }
+  #src { position: fixed; left: 18px; right: 18px; bottom: 12px; color: #6f7f90; font-size: 11px; }
+  #src a { color: #9db2c6; }
+  #fatal { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>La France dans un cube</h1>
+  <p>Données ouvertes de data.gouv.fr</p>
+  <div id="layers"></div>
+</div>
+<div id="tip"></div>
+<div id="src"></div>
+<div id="fatal"></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
