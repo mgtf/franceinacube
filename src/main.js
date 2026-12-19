@@ -8,7 +8,7 @@ import { carValues, carsOn } from './layers/cars.js'
 import { planValues, plansOn } from './layers/plans.js'
 import { buildShips } from './layers/ships.js'
 import { buildPoofs } from './poof.js'
-import { drawWater, waterOn } from './layers/water.js'
+import { aimWater, drawWater, waterOn } from './layers/water.js'
 import { buildSky, demoSky, skyFade, skyFrame, skyGone, skyShow } from './layers/sky.js'
 import { buildUi, fatal } from './ui.js'
 import { MAP_Y, SEA_LEVEL, reliefU, trueK } from './shared.js'
@@ -123,8 +123,9 @@ async function start() {
   }, { passive: false })
   // Distance où l'élément sélectionné remplit l'écran : en largeur, son rayon tient dans la demi-largeur ; en hauteur, vu de biais,
   // sa profondeur s'écrase (cosinus de l'inclinaison) et tient dans la demi-hauteur. La plus grande des deux l'emporte.
+  const focusRadius = () => (focus.dep != null ? T().radiusOf(focus.dep, ...centerOf(focus.dep)) : NEAR.port) * NEAR.fill
   function nearDist(far) {
-    const r = (focus.dep != null ? T().radiusOf(focus.dep, ...centerOf(focus.dep)) : NEAR.port) * NEAR.fill
+    const r = focusRadius()
     const tan = Math.tan((FOV * Math.PI) / 360)
     const d = Math.max(r / (tan * camera.aspect), (r * Math.cos(controls.getPolarAngle())) / tan)
     return Math.min(far * 0.85, Math.max(NEAR.min, d))
@@ -304,6 +305,19 @@ async function start() {
   } catch { /* stockage indisponible ou illisible : réglages par défaut */ }
   if (new URLSearchParams(location.search).has('hipoly')) state.hi.on = true // ?hipoly : captures
   let waterLoad = null
+  // Fleuves vus de près : un second dessin, plus fin, autour de l'élément sélectionné (water.js). Il prend le relais à mesure
+  // que la caméra passe de la distance de la vue Dedans à celle du cran Près, et le rend quand elle recule.
+  let waterNear = VIEWS[2].dist * 0.85 // distance du cran Près pour le dernier élément visé : elle sert encore pendant qu'on s'en éloigne
+  function fineWater(dt) {
+    const far = VIEWS[2].dist
+    let aim = null
+    if (focus && current === 'france' && state.water.on) {
+      waterNear = nearDist(far)
+      aim = { x: view.goal.x, z: view.goal.z, r: focusRadius(), px: (2 * waterNear * Math.tan((FOV * Math.PI) / 360)) / innerHeight }
+    }
+    const lin = Math.min(1, Math.max(0, (far - view.dist) / (far - waterNear)))
+    aimWater(dt, aim, lin * lin * (3 - 2 * lin), still)
+  }
   let detail = null, ready = false // ready : l'état de départ est posé, les changements suivants s'animent
   // Niveau de détail effectif : la vue Cube est toujours en low poly, quel que soit l'interrupteur.
   const hiPoly = () => state.hi.on && view.index !== 0
@@ -460,6 +474,7 @@ async function start() {
     syncDetail() // la vue peut changer à la molette, au pincement, au toucher
     fineTerrain(dt)
     fade(dt)
+    fineWater(dt)
     ships.userData.update()
     pipeline.render()
   })
