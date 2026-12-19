@@ -10,7 +10,8 @@
     "build": "vite build",
     "sky": "node scripts/build-sky.mjs",
     "neighbors": "node scripts/build-neighbors.mjs",
-    "relief": "node scripts/build-relief.mjs"
+    "relief": "node scripts/build-relief.mjs",
+    "water": "node scripts/build-water.mjs"
   },
   "dependencies": {
     "three": "^0.187.0",

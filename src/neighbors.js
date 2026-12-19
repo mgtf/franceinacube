@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
-import { attribute } from 'three/tsl'
-import { MAP_Y } from './shared.js'
+import { attribute, mix, positionLocal, vec3 } from 'three/tsl'
+import { MAP_Y, trueK, trueHeight } from './shared.js'
 import { reliefHeight } from './france.js'
 
 // Pays voisins : leur relief en fil de fer, qui s'efface avec la distance à la France (environ 500 km) puis disparaît.
@@ -17,17 +17,18 @@ export function neighborAlt({ bin, n, half, altMax }, franceAltMax) {
   }
 }
 
-export function buildNeighbors(grid, franceAltMax, terrain, islands) {
+export function buildNeighbors(grid, franceAltMax, terrain, islands, trueScale = 0) {
   const { n, half } = grid, alt = neighborAlt(grid, franceAltMax), cell = (2 * half) / n
   const X = (i) => -half + (i + 0.5) * cell
   const nearIsland = (x, z) => islands.reduce((d, c) => Math.min(d, Math.hypot(c[0] - x, c[1] - z)), 1e9)
   // un sommet par case : 1 = terre voisine, 2 = France (pour raccorder le fil de fer au terrain), 0 = rien
-  const kind = new Uint8Array(n * n), y = new Float32Array(n * n), dist = new Float32Array(n * n).fill(1e9)
+  const kind = new Uint8Array(n * n), y = new Float32Array(n * n), dist = new Float32Array(n * n).fill(1e9), alts = new Float32Array(n * n)
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = X(i), z = X(j), k = j * n + i, a = alt(x, z)
     if (nearIsland(x, z) < ISLAND) continue
-    if (terrain.isLand(x, z)) { kind[k] = 2; y[k] = terrain.groundAt(x, z); dist[k] = 0 }
-    else if (a >= 0) { kind[k] = 1; y[k] = reliefHeight(a) }
+    // côté France, en altitude réelle, le point d'attache reste au plus bas : sous le terrain fin, jamais par-dessus ses vallées
+    if (terrain.isLand(x, z)) { kind[k] = 2; y[k] = terrain.groundAt(x, z); alts[k] = 0; dist[k] = 0 }
+    else if (a >= 0) { kind[k] = 1; y[k] = reliefHeight(a); alts[k] = a }
   }
   // distance à la France, par deux balayages de la grille
   const relax = (k, i, j, di, dj, w) => { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < n && b < n) dist[k] = Math.min(dist[k], dist[b * n + a] + w) }
@@ -50,6 +51,7 @@ export function buildNeighbors(grid, franceAltMax, terrain, islands) {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     g.setAttribute('fade', new THREE.BufferAttribute(fd, 1))
+    g.setAttribute('aTrueAlt', new THREE.BufferAttribute(alts, 1))
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(index), 1))
     return g
   }
@@ -57,9 +59,13 @@ export function buildNeighbors(grid, franceAltMax, terrain, islands) {
   // fond sombre sous les traits : sur le plateau, une terre voisine ne doit pas passer pour de la mer
   const fillMat = new THREE.MeshBasicNodeMaterial({ color: 0x0c1118, transparent: true, depthWrite: false })
   fillMat.opacityNode = f.sqrt().mul(0.94)
+  // vue Près : comme le terrain, le relief voisin descend à sa vraie hauteur
+  const shown = vec3(positionLocal.x, mix(positionLocal.y, trueHeight(attribute('aTrueAlt', 'float'), trueScale), trueK), positionLocal.z)
+  if (trueScale) fillMat.positionNode = shown
   const fill = new THREE.Mesh(geometry(tris), fillMat)
   const lineMat = new THREE.LineBasicNodeMaterial({ color: 0x9db6cf, transparent: true, depthWrite: false })
   lineMat.opacityNode = f.mul(0.6)
+  if (trueScale) lineMat.positionNode = shown
   const lines = new THREE.LineSegments(geometry(segs), lineMat)
   fill.renderOrder = 1
   lines.renderOrder = 2

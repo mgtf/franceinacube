@@ -212,6 +212,7 @@ const localMeta = await readFile(new URL('public/data/local.json', root), 'utf8'
 const depthMeta = await readFile(new URL('public/data/depth.json', root), 'utf8').then(JSON.parse, () => null)
 const depthHiMeta = await readFile(new URL('public/data/depth-hi.json', root), 'utf8').then(JSON.parse, () => null) // version détaillée (hi poly)
 const heightHiMeta = await readFile(new URL('public/data/height-hi.json', root), 'utf8').then(JSON.parse, () => null) // relief de la vue Dedans
+const waterMeta = await readFile(new URL('public/data/water.json', root), 'utf8').then(JSON.parse, () => null) // fleuves et lacs
 const heightTilesMeta = await readFile(new URL('public/data/height-tiles.json', root), 'utf8').then(JSON.parse, () => null) // dalles de l'élément sélectionné
 // ---------- 4. relief : altitude moyenne des communes → grille H_N×H_N ----------
 const H_N = 192
@@ -294,6 +295,8 @@ const out = {
     // relief détaillé de la vue Dedans : produit à part par scripts/build-relief.mjs (BD ALTI de l'IGN)
     ...(heightHiMeta ? { heightHi: heightHiMeta } : {}),
     ...(heightTilesMeta ? { heightTiles: heightTilesMeta } : {}),
+    // fleuves et lacs : produits à part par scripts/build-water.mjs (BD Carthage du Sandre)
+    ...(waterMeta ? { water: waterMeta } : {}),
   },
   local: localMeta, // cartes locales d'outre-mer, produites par scripts/build-local.mjs
   proj: { k: K, scale, cx, cy }, // lon/lat → scène, pour les scripts qui ajoutent des grilles

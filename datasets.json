@@ -50,6 +50,26 @@
     "external": "Archives de ~790 Mo non gardées : télécharger à part, puis `node scripts/build-depth.mjs <archives métropole>` et `node scripts/build-local.mjs antilles=… guyane=… reunion=… mayotte=…` ; seuls public/data/depth.bin et local-*.bin sont gardés dans le projet."
   },
   {
+    "id": "cours-eau",
+    "role": "Fleuves et rivières",
+    "title": "Cours d'eau - Métropole 2017 - BD Carthage",
+    "publisher": "Système d'Information sur l'Eau (Sandre)",
+    "licence": "Licence Ouverte 2.0",
+    "page": "https://www.data.gouv.fr/datasets/cours-deau-metropole-2017-bd-carthage",
+    "url": "https://services.sandre.eaufrance.fr/telechargement/geo/ETH/BDCarthage/FXX/2017/France_metropole_entiere/SHP/CoursEau_FXX-shp.zip",
+    "external": "Archive de 58 Mo non gardée : télécharger à part avec celle des plans d'eau, puis `node scripts/build-water.mjs <cours d'eau.zip> <plans d'eau.zip>` (ou `npm run water -- …`) ; seul public/data/water.bin est gardé dans le projet."
+  },
+  {
+    "id": "plans-eau",
+    "role": "Lacs",
+    "title": "Plans d'eau - Métropole 2017 - BD Carthage",
+    "publisher": "Système d'Information sur l'Eau (Sandre)",
+    "licence": "Licence Ouverte 2.0",
+    "page": "https://www.data.gouv.fr/datasets/plans-deau-metropole-2017-bd-carthage",
+    "url": "https://services.sandre.eaufrance.fr/telechargement/geo/ETH/BDCarthage/FXX/2017/France_metropole_entiere/SHP/PlanEau_FXX-shp.zip",
+    "external": "Archive de 6 Mo non gardée : voir « cours-eau », le même script traite les deux."
+  },
+  {
     "id": "regions",
     "role": "Noms des régions",
     "title": "Contours des communes de France simplifié, avec régions et départements d'outre-mer rapprochés",

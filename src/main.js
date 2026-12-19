@@ -8,9 +8,10 @@ import { carValues, carsOn } from './layers/cars.js'
 import { planValues, plansOn } from './layers/plans.js'
 import { buildShips } from './layers/ships.js'
 import { buildPoofs } from './poof.js'
+import { drawWater, waterOn } from './layers/water.js'
 import { buildSky, demoSky, skyFade, skyFrame, skyGone, skyShow } from './layers/sky.js'
 import { buildUi, fatal } from './ui.js'
-import { MAP_Y, SEA_LEVEL } from './shared.js'
+import { MAP_Y, SEA_LEVEL, reliefU, trueK } from './shared.js'
 
 async function start() {
   // WebGPU uniquement : aucun repli WebGL.
@@ -56,6 +57,8 @@ async function start() {
     // zoom maximal : un élément et ses voisins. On y arrive en touchant un élément (qui se place au centre) ou par un cran de plus.
     { name: 'Dedans', dist: 0.66, target: [0, MAP_Y + 0.07, 0.05], maxPolar: 1.15 },
   ]
+  // Le zoom maximal, seulement avec un élément sélectionné : on y arrive en le touchant, et l'élément remplit l'écran.
+  const NEAR = { name: 'Près', fill: 1.05, min: 0.05, port: 0.03 } // marge autour de l'élément ; distance minimale ; rayon pris pour un port
   // on arrive sur la vue Carte, celle qui sert le plus ; `?vue=cube` choisit une autre vue (captures)
   const START = ((i) => (i < 0 ? 1 : i))(VIEWS.findIndex((v) => v.name.toLowerCase() === (new URLSearchParams(location.search).get('vue') || 'carte').toLowerCase()))
   const view = { index: START, dist: VIEWS[START].dist, maxPolar: VIEWS[START].maxPolar, target: new THREE.Vector3(...VIEWS[START].target), goal: new THREE.Vector3() }
@@ -73,6 +76,8 @@ async function start() {
   const FOCUS_LOCAL = { dist: 1.3, maxPolar: 1.15 } // carte locale : on garde l'île et ses voisines dans le cadre
   const preset = new URLSearchParams(location.search).get('dep') // ?dep=29 : arrive centré sur un département
   let focus = null // élément cliqué : { dep } ou { port }, la caméra se rapproche et le centre
+  let near = false, lastFocus = null, trueLin = 0 // cran « Près » : n'a de sens qu'avec `focus`, où l'on arrive directement
+  let before = { index: 1, pan: new THREE.Vector2() } // vue d'où l'élément a été touché : recliquer dessus y ramène
   // Déplacement de la carte : en vue Carte et Dedans, on fait glisser le point visé sur le plateau (deux doigts, clic droit ou Maj + glisser, flèches).
   const pan = new THREE.Vector2(), panAxis = new THREE.Vector3()
   function panBy(dx, dy) {
@@ -94,11 +99,14 @@ async function start() {
     i = Math.max(0, Math.min(VIEWS.length - 1, i))
     if (i === 0) pan.set(0, 0)
     if (i < 2) { exitLocal(); focus = null } // Cube et Carte : on relâche l'élément et on revient à la France
+    near = false
     view.index = i
     ui.markView(view.index)
   }
   function step(dir) { // un cran : en arrière depuis un élément sélectionné, on le relâche et on reste sur la vue
-    if (dir < 0 && focus) { focus = null; view.index = 1; ui.markView(1) } // on relâche l'élément, retour à la vue Carte de la carte en cours
+    if (dir > 0 && focus) near = true // un élément sélectionné : on s'en approche encore d'un cran, pas plus
+    else if (dir < 0 && near) near = false // on recule d'un cran, l'élément reste sélectionné
+    else if (dir < 0 && focus) { focus = null; view.index = 1; ui.markView(1) } // on relâche l'élément, retour à la vue Carte de la carte en cours
     else if (dir < 0 && current !== 'france' && view.index <= 1) exitLocal() // encore un cran en arrière : retour à la France
     else setView(view.index + dir)
   }
@@ -113,10 +121,21 @@ async function start() {
     if (quiet < WHEEL_GAP) return // suite du même geste
     step(e.deltaY < 0 ? 1 : -1)
   }, { passive: false })
+  // Distance où l'élément sélectionné remplit l'écran : en largeur, son rayon tient dans la demi-largeur ; en hauteur, vu de biais,
+  // sa profondeur s'écrase (cosinus de l'inclinaison) et tient dans la demi-hauteur. La plus grande des deux l'emporte.
+  function nearDist(far) {
+    const r = (focus.dep != null ? T().radiusOf(focus.dep, ...centerOf(focus.dep)) : NEAR.port) * NEAR.fill
+    const tan = Math.tan((FOV * Math.PI) / 360)
+    const d = Math.max(r / (tan * camera.aspect), (r * Math.cos(controls.getPolarAngle())) / tan)
+    return Math.min(far * 0.85, Math.max(NEAR.min, d))
+  }
   function updateView(dt) {
     if (focus && view.index !== 2) { view.index = 2; ui.markView(2) } // un élément sélectionné, c'est la vue Dedans
+    if (focus !== lastFocus) { lastFocus = focus; if (focus) near = true } // un élément touché : on va tout de suite au plus près
+    if (!focus) near = false // l'élément relâché (vide touché, Échap, déplacement) : on revient au cran Dedans
+    ui.markNear(!!focus, near)
     const v = focus && current !== 'france' ? FOCUS_LOCAL : VIEWS[view.index], k = still ? 1 : Math.min(1, dt * 3.2)
-    view.dist += (v.dist - view.dist) * k
+    view.dist += ((near ? nearDist(v.dist) : v.dist) - view.dist) * k
     // Vue de dessus : la même caméra monte à la verticale, nord en haut, et resserre son angle jusqu'à ne plus avoir de perspective
     // sensible (3° d'ouverture, vue de très loin). Le cadrage ne change pas : la distance suit l'angle.
     top.k += ((top.on ? 1 : 0) - top.k) * k
@@ -157,7 +176,9 @@ async function start() {
   // pays voisins : fichier facultatif, produit à la main par `npm run neighbors`
   const nbMeta = await fetch(`${base}neighbors.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
   const nbGrid = nbMeta && { ...nbMeta, bin: await bin(nbMeta.file) }
-  const france = buildTerrain({ deps: data.deps, ids, idN: data.grids.ids.n, height, hN: data.grids.height.n, outside: nbGrid && neighborAlt(nbGrid, data.grids.height.altMax) })
+  // altitude réelle (vue Près) : mètres par unité de scène, d'après la projection (une unité = 1/scale degré de latitude)
+  const trueFrance = data.grids.height.altMax / (111200 / data.proj.scale)
+  const france = buildTerrain({ deps: data.deps, ids, idN: data.grids.ids.n, height, hN: data.grids.height.n, outside: nbGrid && neighborAlt(nbGrid, data.grids.height.altMax), trueScale: trueFrance, water: !!data.grids.water })
   scene.add(france.mesh)
   // Relief fin de la vue Dedans (BD ALTI, 1024², 1 Mo) : chargé la première fois qu'on y entre, puis gardé.
   let fineLoad = null
@@ -190,7 +211,7 @@ async function start() {
     const want = wantFine() && focus && data.grids.heightTiles && france.hasFine() && Math.hypot(view.target.x - view.goal.x, view.target.z - view.goal.z) < 0.004
     france.updateUltra(dt, !!(want && tilesReady(view.goal.x, view.goal.z)), view.goal.x, view.goal.z, still)
   }
-  const neighbors = nbGrid ? buildNeighbors(nbGrid, data.grids.height.altMax, france, data.deps.filter((d) => d.code.length > 2).map((d) => d.c)) : null
+  const neighbors = nbGrid ? buildNeighbors(nbGrid, data.grids.height.altMax, france, data.deps.filter((d) => d.code.length > 2).map((d) => d.c), trueFrance) : null
   if (neighbors) scene.add(neighbors)
 
   // Cartes : la France entière, et une carte locale par zone d'outre-mer, chargée au premier clic sur l'île.
@@ -224,7 +245,7 @@ async function start() {
     if (!key) return false
     if (!maps[key]) {
       const zone = data.local.zones[key], n2 = zone.n * zone.n, b = await bin(zone.file)
-      const terrain = buildTerrain({ deps: data.deps, ids: b.subarray(0, n2), idN: zone.n, height: b.subarray(n2, 2 * n2), hN: zone.n })
+      const terrain = buildTerrain({ deps: data.deps, ids: b.subarray(0, n2), idN: zone.n, height: b.subarray(n2, 2 * n2), hN: zone.n, trueScale: data.grids.height.altMax / (zone.km * 1000) })
       terrain.mesh.visible = false
       scene.add(terrain.mesh)
       maps[key] = { terrain, depth: b.slice(2 * n2, 3 * n2), centers: zone.centers, hi: zone.hi && { file: zone.hi.file } }
@@ -267,6 +288,7 @@ async function start() {
     plans: { on: true, year: data.years.plans.at(-1) },
     ships: { on: true },
     sky: { on: true },
+    water: { on: true },
     top: { on: new URLSearchParams(location.search).has('dessus') }, // vue de dessus ; ?dessus y arrive directement
     hi: { on: false }, // niveau de détail de toute l'application : low poly par défaut, hi poly à la demande
   }
@@ -281,6 +303,7 @@ async function start() {
     }
   } catch { /* stockage indisponible ou illisible : réglages par défaut */ }
   if (new URLSearchParams(location.search).has('hipoly')) state.hi.on = true // ?hipoly : captures
+  let waterLoad = null
   let detail = null, ready = false // ready : l'état de départ est posé, les changements suivants s'animent
   // Niveau de détail effectif : la vue Cube est toujours en low poly, quel que soit l'interrupteur.
   const hiPoly = () => state.hi.on && view.index !== 0
@@ -299,7 +322,9 @@ async function start() {
       top.on = state.top.on
     }
     // Éteindre un calque ne coupe rien d'un coup : les navires partent dans des poufs, le reste s'efface en fondu (voir fade()).
-    if (!ready || still) { carsOn.value = state.cars.on ? 1 : 0; plansOn.value = state.plans.on ? 1 : 0; skyShow.value = state.sky.on ? 1 : 0; skyGone.value = state.sky.on ? 0 : 1 }
+    // fleuves et lacs : le fichier des tracés (278 Ko) n'est chargé et dessiné qu'à la première demande
+    if (state.water.on && data.grids.water && !waterLoad) waterLoad = bin(data.grids.water.file).then(drawWater)
+    if (!ready || still) { waterOn.value = state.water.on ? 1 : 0; carsOn.value = state.cars.on ? 1 : 0; plansOn.value = state.plans.on ? 1 : 0; skyShow.value = state.sky.on ? 1 : 0; skyGone.value = state.sky.on ? 0 : 1 }
     syncDetail()
     // les ports sont placés sur la carte de France ; éteinte à l'interrupteur, la flotte disparaît dans des poufs
     ships.userData.show(state.ships.on && current === 'france', ready && !still && current === 'france')
@@ -307,7 +332,7 @@ async function start() {
     if (sky) sky.visible = current === 'france' && (state.sky.on || skyGone.value < 1) // les stations sont celles de la métropole
     try { localStorage.setItem(STORE, JSON.stringify({ ...state, top: undefined })) } catch { /* navigation privée : on ne garde rien */ }
   }
-  const ui = buildUi(data, state, apply, VIEWS, (i) => setView(i), setSky)
+  const ui = buildUi(data, state, apply, [...VIEWS, NEAR], (i) => { if (i < VIEWS.length) setView(i); else if (focus) near = true }, setSky)
   ui.markView(START)
   apply()
   ready = true
@@ -372,7 +397,13 @@ async function start() {
       const hit = pickAt(e.clientX, e.clientY)
       // sur la carte de France, une île d'outre-mer ouvre sa carte locale : même place à l'écran, avec ses fonds et les terres voisines
       if (current === 'france' && hit?.dep != null && data.local?.depZone[data.deps[hit.dep].code]) enterLocal(hit.dep)
-      else focus = hit
+      else if (hit && focus && (hit.dep != null ? hit.dep === focus.dep : hit.port === focus.port)) { // le même élément : on le relâche
+        focus = null // et on retrouve la vue d'où on l'avait touché, cadrage compris
+        view.index = before.index; pan.copy(before.pan); ui.markView(view.index)
+      } else {
+        if (!focus) before = { index: view.index, pan: pan.clone() } // la vue d'avant la sélection
+        focus = hit
+      }
     }
     down = null
   })
@@ -388,6 +419,7 @@ async function start() {
     const to = (u, on) => { const k = Math.min(1, dt * (on ? 7 : 9)) // amorti : vif au début, très doux à la fin
       u.value += ((on ? 1 : 0) - u.value) * k; if (Math.abs(u.value - (on ? 1 : 0)) < 0.004) u.value = on ? 1 : 0 }
     to(carsOn, state.cars.on)
+    to(waterOn, state.water.on)
     to(plansOn, state.plans.on)
     // ciel : une avancée linéaire de 0,9 s dans les deux sens, que chaque nuage amortit à sa façon ; chaque nuage y prend son moment et sa manière de partir (sky.js), le reste s'efface dans la première moitié
     const was = skyGone.value
@@ -414,6 +446,10 @@ async function start() {
     skyFade.value += ((focus && !top.on ? 0.3 : 1) - skyFade.value) * (still ? 1 : Math.min(1, dt * 3)) // de près, les nuages laissent voir l'élément ; vus de dessus, ils restent pleins
     // Relief : très amplifié vu de loin pour se lire, de moins en moins à mesure qu'on s'approche. Le ciel, posé sur le relief, suit.
     const relief = reliefAt(view.dist)
+    reliefU.value = relief
+    // vue Près : la terre descend à son altitude réelle, sans exagération, en un peu moins d'une seconde
+    trueLin = still ? (near ? 1 : 0) : Math.min(1, Math.max(0, trueLin + (near ? dt : -dt) / 0.9))
+    trueK.value = trueLin * trueLin * (3 - 2 * trueLin)
     // L'étirement se fait autour de la surface de la mer : la terre la plus basse reste hors de l'eau, les fonds dessous.
     const pivot = (o) => { o.scale.y = relief; o.position.y = MAP_Y + SEA_LEVEL * (1 - relief) } // objets dont y = 0 est la carte
     for (const m of Object.values(maps)) pivot(m.terrain.mesh)

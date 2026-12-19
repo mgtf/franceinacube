@@ -1,9 +1,19 @@
 import * as THREE from 'three/webgpu'
+import { float, uniform } from 'three/tsl'
 
 export const BLOCK_H = 0.33 // hauteur du bloc plein au fond du cube
 export const MAP_Y = -0.5 + BLOCK_H // altitude de la carte
 // surface de la mer, au-dessus de la carte ; le relief s'écrase autour d'elle : la terre reste toujours hors de l'eau
 export const SEA_LEVEL = 0.004
+
+// Altitude réelle (vue Près) : `trueK` va de 0 (relief amplifié) à 1 (altitudes à l'échelle du plan, à peine exagérées).
+// `reliefU` = l'étirement vertical du moment (voir main.js) : les hauteurs vraies sont données en coordonnées de la scène.
+export const trueK = uniform(0), reliefU = uniform(1)
+const TRUE_LIFT = 0.00025 // la terre la plus basse, posée juste au-dessus de l'eau
+const TRUE_EXAG = 5 // de près, une légère exagération garde le relief lisible
+// hauteur locale (avant l'étirement) qui place l'altitude normalisée `alt` à sa vraie hauteur ; `scale` = unités de scène par altitude 1
+export const trueHeight = (alt, scale) => float(SEA_LEVEL).add(float(TRUE_LIFT).add(alt.mul(scale * TRUE_EXAG)).div(reliefU))
+export const trueHeightJs = (alt, scale, relief) => SEA_LEVEL + (TRUE_LIFT + alt * scale * TRUE_EXAG) / relief
 
 // Bitmap 8×8 généré en code : seul "asset" de la scène. Sert de grain, de tirage par cellule et de stries.
 function makeBitmap(filter) {

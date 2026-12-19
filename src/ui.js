@@ -10,6 +10,7 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
     { key: 'plans', label: 'Plans de mobilité', hint: 'réseau lumineux sur le terrain', years: data.years.plans },
     { key: 'ships', label: 'Navires professionnels', hint: `1 coque = ${SHIPS_PER_HULL} navires, couleur = matériau` },
   ]
+  if (data.grids.water) layers.push({ key: 'water', label: 'Fleuves et lacs', hint: `${data.grids.water.rivers.toLocaleString('fr-FR')} cours d'eau de plus de 25 km, ${data.grids.water.lakes} lacs` })
   if (data.sky) layers.push({ key: 'sky', label: 'Ciel', hint: 'nuages, vent, pluie, brouillard, orage : relevés des stations météo' })
   layers.push({ key: 'top', label: 'Vue de dessus', hint: 'à la verticale, nord en haut, sans perspective : on voit ce que survolent les nuages' })
   layers.push({ key: 'hi', label: 'Hi poly', hint: 'maillages détaillés : navires, fonds marins · éteint : low poly, le plus léger' })
@@ -72,7 +73,7 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
     box.append(row)
   }
 
-  // Les trois vues : mêmes boutons que la molette.
+  // Les vues : mêmes boutons que la molette. La dernière (Près) n'est proposée qu'avec un élément sélectionné.
   const views = document.createElement('div')
   views.className = 'layer'
   const vseg = Object.assign(document.createElement('div'), { className: 'years' })
@@ -82,6 +83,12 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
     vseg.append(b)
     return b
   })
+  let viewAt = 0, nearAt = [false, false]
+  const last = vbtns.length - 1
+  function paintViews() {
+    vbtns[last].hidden = !nearAt[0]
+    vbtns.forEach((b, k) => b.setAttribute('aria-pressed', nearAt[1] ? k === last : k === viewAt))
+  }
   views.append(vseg, Object.assign(document.createElement('small'), { textContent: 'vue : molette ou boutons · clic : centrer un élément · deux doigts, clic droit ou flèches : déplacer la carte' }))
   box.append(views)
 
@@ -125,8 +132,14 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
       stormTimer = setTimeout(() => storm.classList.remove('flash'), 1600)
     },
     markView(i) {
-      vbtns.forEach((b, k) => b.setAttribute('aria-pressed', k === i))
+      viewAt = i
+      paintViews()
       rows.hi.hidden = i === 0 // la vue Cube est toujours en low poly : l'interrupteur n'y changerait rien, on ne le propose pas
+    },
+    markNear(can, on) { // appelé à chaque image : ne touche au DOM que si ça change
+      if (nearAt[0] === can && nearAt[1] === on) return
+      nearAt = [can, on]
+      paintViews()
     },
     show(hit, x, y) {
       if (!hit) { tip.style.display = 'none'; return }

@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { attribute, color, float, vec2, vec3, abs, mix, step, smoothstep, texture, uniform, positionWorld, positionLocal, max, min } from 'three/tsl'
-import { MAP_Y, bitmap, bitmapSoft } from './shared.js'
+import { MAP_Y, bitmap, bitmapSoft, trueK, trueHeight, trueHeightJs } from './shared.js'
 import { plansGlow } from './layers/plans.js'
 import { carsOn, CAR_COLORS } from './layers/cars.js'
+import { waterOver } from './layers/water.js'
 
 const SEG = 191 // 192×192 sommets, ~73 000 triangles : budget mobile
 const BASE = 0.006, SEA_FLOOR = -0.01
@@ -32,7 +33,9 @@ export const reliefHeight = (a) => BASE + Math.pow(Math.max(0, a), RELIEF_POW) *
 
 // `outside(x, z)` : altitude normalisée de la terre voisine en ce point, ou -1. Là, le terrain ne plonge pas en falaise :
 // il se prolonge à la hauteur du voisin et s'arrête net sur la frontière.
-export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = null }) {
+// `trueScale` : unités de scène pour l'altitude normalisée 1 (altitude maximale en mètres ÷ mètres par unité) ; 0 = pas d'altitude réelle
+// `water` : la carte porte les fleuves et les lacs (France seulement)
+export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = null, trueScale = 0, water = false }) {
   const data = { deps }
 
   const idAt = (x, z) => {
@@ -121,7 +124,10 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
   const pixel = texture(bitmap, positionWorld.xz.mul(44)).r
 
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0, flatShading: true })
-  mat.positionNode = vec3(positionLocal.x, mix(mix(fineAttr.x, mix(positionLocal.y, ultraAttr.x, isUltra), t), positionLocal.y, tU), positionLocal.z)
+  // Vue Près : la terre (France et voisins) descend à sa vraie hauteur ; la mer garde son fond
+  const yShown = mix(mix(fineAttr.x, mix(positionLocal.y, ultraAttr.x, isUltra), t), positionLocal.y, tU)
+  const yTrue = trueHeight(a, trueScale), landish = step(0.5, max(land, out))
+  mat.positionNode = vec3(positionLocal.x, trueScale ? mix(yShown, yTrue, trueK.mul(landish)) : yShown, positionLocal.z)
   // sous la pièce fine, le maillage de base s'efface (ombre comprise) ; sous la pièce de l'élément, la pièce fine.
   // La bordure se recouvre à peine, à hauteur égale.
   const cut = uniform(new THREE.Vector4(9, 9, 9, 9)), cutU = uniform(new THREE.Vector4(9, 9, 9, 9)), pw = positionWorld.xz
@@ -132,7 +138,10 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
   const tint = mix(color(CAR_COLORS[0]), color(CAR_COLORS[1]), value.g)
   const foreign = step(FOREIGN - 0.5, id)
   const surface = mix(mix(ramp, tint, value.b.mul(carsOn).mul(0.82)), color(0x6d6f68), foreign)
-  const ground = surface.mul(patches.mul(0.2).add(0.88)).mul(pixel.mul(0.06).add(0.97)).mul(mix(1, 0.55, border)).mul(isHover.mul(0.25).add(isSel.mul(0.35)).add(1))
+  // Fleuves et lacs : l'eau recouvre la couleur du sol (et la teinte des départements), et brille un peu
+  const wet = water ? waterOver(surface) : null
+  if (wet) mat.roughnessNode = wet.roughness
+  const ground = (wet ? wet.color : surface).mul(patches.mul(0.2).add(0.88)).mul(pixel.mul(0.06).add(0.97)).mul(mix(1, 0.55, border)).mul(isHover.mul(0.25).add(isSel.mul(0.35)).add(1))
   mat.colorNode = mix(shore, ground, inland).mul(mix(1, 0.25, selHalo))
   mat.emissiveNode = plansGlow(plan).mul(0.75).mul(inland).mul(selHalo.oneMinus()).add(color(0xffffff).mul(selLine.mul(1.1)))
 
@@ -279,6 +288,12 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
     return low + (hi - low) * edgeIn(ultra, ULTRA_EDGE, x, z) * ultraK.value
   }
   const surfaceAt = (x, z) => (inPiece(ultra, x, z) ? ultraGround(x, z) : inPiece(fine, x, z) ? fineGround(x, z) : groundAt(x, z))
+  // hauteur locale affichée, altitude réelle comprise (vue Près) : `alt` = l'altitude de ce point
+  const shownAt = (x, z, low, alt) => {
+    const k = trueScale && idAt(x, z) ? trueK.value : 0
+    return k ? low + (trueHeightJs(alt, trueScale, mesh.scale.y) - low) * k : low
+  }
+  const altShownAt = (x, z) => (inPiece(ultra, x, z) ? ultraAlt(x, z) : inPiece(fine, x, z) ? fineAlt(x, z) : altAt(x, z))
 
   // Petits départements (Paris et sa couronne, Belfort, îles) : trop petits pour être visés.
   // Si le point touché est à moins de `radius` de l'un d'eux, c'est lui qu'on prend, le plus proche par son centre.
@@ -296,14 +311,30 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
     return best
   }
 
+  // Rayon d'un département autour d'un point (son centre) : la distance de sa maille la plus éloignée. Sert au cadrage.
+  const radii = new Map()
+  function radiusOf(dep, cx, cz) {
+    const key = `${dep} ${cx} ${cz}`
+    if (!radii.has(key)) {
+      let r = 0
+      for (let q = 0; q < ids.length; q++) {
+        if (ids[q] !== dep + 1) continue
+        const x = ((q % ID_N) + 0.5) / ID_N - 0.5, z = (Math.floor(q / ID_N) + 0.5) / ID_N - 0.5
+        r = Math.max(r, Math.hypot(x - cx, z - cz))
+      }
+      radii.set(key, r + 0.5 / ID_N)
+    }
+    return radii.get(key)
+  }
+
   return {
-    mesh, hoverId, selectedId,
+    mesh, hoverId, selectedId, radiusOf,
     isLand: (x, z) => idAt(x, z) !== 0,
     groundAt, // hauteur du maillage, avant l'échelle du relief
     // voitures : vert = valeur 0..1, bleu = 255 si le département a une donnée
     setCars(list) { list.forEach((v, i) => { values[(i + 1) * 4 + 1] = Math.round((v ?? 0) * 255); values[(i + 1) * 4 + 2] = v == null ? 0 : 255 }); valueTex.needsUpdate = true },
     setPlans(list) { list.forEach((v, i) => { values[(i + 1) * 4] = Math.round(v * 255) }); valueTex.needsUpdate = true },
-    heightAt: (x, z) => mesh.position.y + groundAt(x, z) * mesh.scale.y,
+    heightAt: (x, z) => mesh.position.y + shownAt(x, z, groundAt(x, z), altAt(x, z)) * mesh.scale.y,
     // Rayon → département : on descend le long du rayon dans le champ de hauteur, sans tester les 73 000 triangles.
     pick(ray, radius = 0) {
       const o = ray.origin, d = ray.direction
@@ -316,7 +347,7 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
         const x = o.x + d.x * t, z = o.z + d.z * t
         if (Math.abs(x) > 0.5 || Math.abs(z) > 0.5) continue
         const dep = idAt(x, z)
-        if (dep && dep !== FOREIGN && o.y + d.y * t <= mesh.position.y + surfaceAt(x, z) * mesh.scale.y) return snap(dep - 1, x, z, radius)
+        if (dep && dep !== FOREIGN && o.y + d.y * t <= mesh.position.y + shownAt(x, z, surfaceAt(x, z), altShownAt(x, z)) * mesh.scale.y) return snap(dep - 1, x, z, radius)
       }
       return -1
     },
