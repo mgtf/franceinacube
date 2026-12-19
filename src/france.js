@@ -18,6 +18,12 @@ const FINE_MOVE = 0.08 // le point visé s'éloigne d'autant du centre de la pi�
 // Le relief fin garde la forme d'ensemble du maillage de base et lui ajoute le détail mesuré (vallées, crêtes),
 // moins amplifié : à l'amplification de la vue Dedans, le détail entier ferait des aiguilles.
 const FINE_DETAIL = 0.4, FINE_BLUR = 4 // part du détail gardée ; rayon (mailles fines) de ce qui compte comme « forme d'ensemble »
+// Vue Dedans avec un élément sélectionné : une pièce encore plus fine autour de lui, posée sur les lignes de la pièce fine.
+// Elle ajoute le détail des dalles (~320 m) à ce que montre la pièce fine, avec la même atténuation.
+const ULTRA_CELLS = 30 // côté, en mailles du maillage de base (~0,16 de la scène, ~205 km)
+const ULTRA_DENS = [10, 13] // sommets par maille de base, low poly / hi poly : 301² ou 391² sommets, ~0,7 ou ~0,5 km entre deux
+const ULTRA_EDGE = 0.015 // bord où la pièce rejoint la pièce fine
+const ULTRA_DETAIL = 0.8
 
 // Un fond de carte : un seul maillage de terrain. Altitude = relief réel amplifié, départements = texture d'identifiants.
 // Sert pour la France entière comme pour les cartes locales d'outre-mer.
@@ -58,6 +64,8 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
   geo.setAttribute('aAlt', new THREE.BufferAttribute(aAlt, 1))
   // (hauteur de base, poids du relief fin, altitude de base, maillage de base ?) : voir le terrain fin plus bas
   geo.setAttribute('aFine', new THREE.BufferAttribute(new Float32Array(pos.count * 4).map((_, q) => (q % 4 === 3 ? 1 : 0)), 4))
+  // (hauteur de la pièce fine, son altitude, poids du relief de la pièce de l'élément, pièce de l'élément ?)
+  geo.setAttribute('aUltra', new THREE.BufferAttribute(new Float32Array(pos.count * 4), 4))
   const mainY = new Float32Array(pos.count)
   function reshape() {
     for (let k = 0; k < pos.count; k++) { mainY[k] = aOut[k] ? reliefHeight(outAlt[k]) : groundAt(pos.getX(k), pos.getZ(k)); pos.setY(k, mainY[k]) }
@@ -94,10 +102,12 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
   const plan = value.r
 
   // Habillage : une rampe d'altitude (prairie → blé → terre → roche → neige) et le bitmap, rien d'autre.
-  // Terrain fin : t = 1 sur le maillage de base ; sur la pièce fine, le relief détaillé monte doucement (fine.k) depuis celui de base.
-  const fineAttr = attribute('aFine', 'vec4'), fineK = uniform(0)
-  const t = max(fineAttr.w, fineAttr.y.mul(fineK))
-  const a = mix(fineAttr.z, attribute('aAlt', 'float'), t)
+  // Terrain fin : t = 1 sur le maillage de base ; sur la pièce fine, le relief détaillé monte doucement (fineK) depuis celui de base.
+  // Sur la pièce de l'élément, la même chose un cran plus loin : elle part de ce que montre la pièce fine et monte (ultraK) vers le sien.
+  const fineAttr = attribute('aFine', 'vec4'), ultraAttr = attribute('aUltra', 'vec4'), fineK = uniform(0), ultraK = uniform(0)
+  const isUltra = ultraAttr.w, altOwn = attribute('aAlt', 'float')
+  const t = max(fineAttr.w, fineAttr.y.mul(fineK)), tU = ultraAttr.z.mul(ultraK).mul(isUltra)
+  const a = mix(mix(fineAttr.z, mix(altOwn, ultraAttr.y, isUltra), t), altOwn, tU)
   let ramp = mix(color(0x4f9a46), color(0x9aa850), smoothstep(0.02, 0.1, a))
   ramp = mix(ramp, color(0x8d7a52), smoothstep(0.1, 0.26, a))
   ramp = mix(ramp, color(0x8f8f8a), smoothstep(0.26, 0.42, a))
@@ -111,11 +121,13 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
   const pixel = texture(bitmap, positionWorld.xz.mul(44)).r
 
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0, flatShading: true })
-  mat.positionNode = vec3(positionLocal.x, mix(fineAttr.x, positionLocal.y, t), positionLocal.z)
-  // sous la pièce fine, le maillage de base s'efface (ombre comprise) ; la bordure se recouvre à peine, à hauteur égale
-  const cut = uniform(new THREE.Vector4(9, 9, 9, 9)), pw = positionWorld.xz
-  const underFine = step(cut.x, pw.x).mul(step(pw.x, cut.z)).mul(step(cut.y, pw.y)).mul(step(pw.y, cut.w)).mul(fineAttr.w)
-  mat.maskNode = underFine.lessThan(0.5)
+  mat.positionNode = vec3(positionLocal.x, mix(mix(fineAttr.x, mix(positionLocal.y, ultraAttr.x, isUltra), t), positionLocal.y, tU), positionLocal.z)
+  // sous la pièce fine, le maillage de base s'efface (ombre comprise) ; sous la pièce de l'élément, la pièce fine.
+  // La bordure se recouvre à peine, à hauteur égale.
+  const cut = uniform(new THREE.Vector4(9, 9, 9, 9)), cutU = uniform(new THREE.Vector4(9, 9, 9, 9)), pw = positionWorld.xz
+  const inside = (c) => step(c.x, pw.x).mul(step(pw.x, c.z)).mul(step(c.y, pw.y)).mul(step(pw.y, c.w))
+  const hidden = inside(cut).mul(fineAttr.w).add(inside(cutU).mul(fineAttr.w.oneMinus()).mul(isUltra.oneMinus()))
+  mat.maskNode = hidden.lessThan(0.5)
   // Voitures : la teinte du département recouvre la couleur d'altitude ; le relief reste lisible par l'éclairage.
   const tint = mix(color(CAR_COLORS[0]), color(CAR_COLORS[1]), value.g)
   const foreign = step(FOREIGN - 0.5, id)
@@ -137,24 +149,30 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
   // Une grille d'altitude détaillée (BD ALTI), chargée à la première demande. La pièce est un enfant du maillage de base :
   // même échelle de relief, même matériau. Son bord suit le maillage de base, son centre le relief fin.
   const W1 = SEG + 1
-  const meshAt = (arr, x, z) => { // valeur du maillage de base en (x, z), sur ses triangles mêmes
-    const fx = Math.min(SEG - 1e-6, Math.max(0, (x + 0.5) * SEG)), fz = Math.min(SEG - 1e-6, Math.max(0, (z + 0.5) * SEG))
+  // Une grille de sommets (x0, z0, côté, mailles) : les trois sommets du triangle qui contient (x, z) et leurs poids,
+  // pour lire n'importe quelle valeur par sommet exactement comme le maillage l'affiche (même diagonale).
+  const tri = [0, 0, 0, 0, 0, 0]
+  function triOf(x0, z0, size, seg, x, z) {
+    const W = seg + 1
+    const fx = Math.min(seg - 1e-6, Math.max(0, ((x - x0) / size) * seg)), fz = Math.min(seg - 1e-6, Math.max(0, ((z - z0) / size) * seg))
     const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
-    const a = arr[j * W1 + i], b = arr[(j + 1) * W1 + i], c = arr[(j + 1) * W1 + i + 1], d = arr[j * W1 + i + 1]
-    return u + v <= 1 ? a + (d - a) * u + (b - a) * v : c + (b - c) * (1 - u) + (d - c) * (1 - v)
+    const k = j * W + i
+    if (u + v <= 1) { tri[0] = k; tri[1] = k + 1; tri[2] = k + W; tri[3] = 1 - u - v; tri[4] = u; tri[5] = v }
+    else { tri[0] = k + W + 1; tri[1] = k + W; tri[2] = k + 1; tri[3] = u + v - 1; tri[4] = 1 - u; tri[5] = 1 - v }
+    return tri
   }
-  const fine = { grid: null, n: 0, dens: FINE_DENS[0], mesh: null, x0: 0, z0: 0, size: FINE_CELLS / SEG, lin: 0, want: false }
-  const fineAlt = (x, z) => { // altitude normalisée de la grille fine, bilinéaire
-    const n = fine.n, g = fine.grid
+  const atTri = (arr, k = 1, o = 0) => arr[tri[0] * k + o] * tri[3] + arr[tri[1] * k + o] * tri[4] + arr[tri[2] * k + o] * tri[5]
+  const meshAt = (arr, x, z) => { triOf(-0.5, -0.5, 1, SEG, x, z); return atTri(arr) } // valeur du maillage de base en (x, z)
+  const fine = { grid: null, raw: null, dec: null, n: 0, dens: FINE_DENS[0], mesh: null, x0: 0, z0: 0, size: FINE_CELLS / SEG, lin: 0, want: false }
+  const bilinear = (g, n, x, z) => {
     const fx = Math.min(n - 1.001, Math.max(0, (x + 0.5) * n - 0.5)), fz = Math.min(n - 1.001, Math.max(0, (z + 0.5) * n - 0.5))
     const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
     return g[j * n + i] * (1 - u) * (1 - v) + g[j * n + i + 1] * u * (1 - v) + g[(j + 1) * n + i] * (1 - u) * v + g[(j + 1) * n + i + 1] * u * v
   }
-  const edgeOf = (x, z) => { // 0 sur le bord de la pièce, 1 au-delà de FINE_EDGE
-    const d = Math.min(x - fine.x0, fine.x0 + fine.size - x, z - fine.z0, fine.z0 + fine.size - z) / FINE_EDGE
-    const e = Math.min(1, Math.max(0, d))
-    return e * e * (3 - 2 * e)
-  }
+  const fineAlt = (x, z) => bilinear(fine.grid, fine.n, x, z) // altitude normalisée affichée par la pièce fine
+  const smooth = (d) => { const e = Math.min(1, Math.max(0, d)); return e * e * (3 - 2 * e) }
+  const edgeIn = (p, edge, x, z) => smooth(Math.min(x - p.x0, p.x0 + p.size - x, z - p.z0, p.z0 + p.size - z) / edge) // 0 sur le bord d'une pièce
+  const edgeOf = (x, z) => edgeIn(fine, FINE_EDGE, x, z)
   function placeFine(cx, cz) {
     const i0 = Math.min(SEG - FINE_CELLS, Math.max(0, Math.round((cx + 0.5) * SEG - FINE_CELLS / 2)))
     const j0 = Math.min(SEG - FINE_CELLS, Math.max(0, Math.round((cz + 0.5) * SEG - FINE_CELLS / 2)))
@@ -164,7 +182,7 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
       if (fine.mesh) { mesh.remove(fine.mesh); fine.mesh.geometry.dispose() }
       const g = new THREE.PlaneGeometry(1, 1, seg, seg).rotateX(-Math.PI / 2)
       const m = g.attributes.position.count
-      for (const [name, size] of [['aOut', 1], ['aLand', 1], ['aAlt', 1], ['aFine', 4]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(m * size), size))
+      for (const [name, size] of [['aOut', 1], ['aLand', 1], ['aAlt', 1], ['aFine', 4], ['aUltra', 4]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(m * size), size))
       fine.mesh = new THREE.Mesh(g, mat)
       fine.mesh.castShadow = fine.mesh.receiveShadow = true
       fine.mesh.userData.seg = seg
@@ -187,14 +205,80 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
     g.computeBoundingSphere()
     const e = 0.0005
     cut.value.set(fine.x0 + e, fine.z0 + e, fine.x0 + fine.size - e, fine.z0 + fine.size - e)
+    if (ultra.mesh?.visible) placeUltra(ultra.cx, ultra.cz) // elle repose sur la pièce fine : on la repose avec
   }
   const fineGround = (x, z) => { // hauteur affichée sur la pièce fine (sélection)
     const id = idAt(x, z), w = edgeOf(x, z) * fineK.value
     const hi = id ? BASE + Math.pow(fineAlt(x, z), RELIEF_POW) * RELIEF : SEA_FLOOR
     return meshAt(mainY, x, z) * (1 - w) + hi * w
   }
-  const inFine = (x, z) => fine.mesh?.visible && x > fine.x0 && x < fine.x0 + fine.size && z > fine.z0 && z < fine.z0 + fine.size
-  const surfaceAt = (x, z) => (inFine(x, z) ? fineGround(x, z) : groundAt(x, z))
+  const inPiece = (p, x, z) => p.mesh?.visible && x > p.x0 && x < p.x0 + p.size && z > p.z0 && z < p.z0 + p.size
+
+  // ---------- Pièce de l'élément sélectionné (vue Dedans) ----------
+  // Des dalles de relief encore plus fin (~320 m), chargées autour de l'élément. On n'en garde que l'écart avec la grille fine,
+  // atténué comme elle : ajouté à ce que montre la pièce fine, il dessine les petites vallées sans faire d'aiguilles.
+  const ultra = { meta: null, tile: null, dens: ULTRA_DENS[0], mesh: null, x0: 0, z0: 0, size: 0, cx: 9, cz: 9, lin: 0 }
+  const tileVal = (gi, gj) => { // valeur décodée d'une maille des dalles, ou -1 si la dalle manque
+    const { tiles, n } = ultra.meta, k = Math.floor(gj / n) * tiles + Math.floor(gi / n)
+    const t = ultra.tile(k)
+    return t?.length ? fine.dec[t[(gj % n) * n + (gi % n)]] : -1
+  }
+  const resAt = (x, z) => { // détail des dalles en (x, z) : leur altitude moins celle, brute, de la grille fine
+    const id = idAt(x, z)
+    if (!id || id === FOREIGN || !ultra.meta) return 0
+    const G = ultra.meta.tiles * ultra.meta.n
+    const fx = Math.min(G - 1.001, Math.max(0, (x + 0.5) * G - 0.5)), fz = Math.min(G - 1.001, Math.max(0, (z + 0.5) * G - 0.5))
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
+    const a = tileVal(i, j), b = tileVal(i + 1, j), c = tileVal(i, j + 1), d = tileVal(i + 1, j + 1)
+    if (a < 0 || b < 0 || c < 0 || d < 0) return 0
+    return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v - bilinear(fine.raw, fine.n, x, z)
+  }
+  const ultraAlt = (x, z) => Math.max(0, fineAlt(x, z) + resAt(x, z) * ULTRA_DETAIL)
+  function placeUltra(cx, cz) {
+    // posée sur les lignes de la pièce fine et tout entière dedans : son bord suit exactement les triangles de la pièce fine
+    const fSeg = FINE_CELLS * fine.dens, cell = fine.size / fSeg, cells = ULTRA_CELLS * fine.dens
+    const u0 = Math.min(fSeg - cells, Math.max(0, Math.round((cx - fine.x0) / cell - cells / 2)))
+    const v0 = Math.min(fSeg - cells, Math.max(0, Math.round((cz - fine.z0) / cell - cells / 2)))
+    Object.assign(ultra, { cx, cz, x0: fine.x0 + u0 * cell, z0: fine.z0 + v0 * cell, size: cells * cell })
+    const seg = ULTRA_CELLS * ultra.dens
+    if (!ultra.mesh || ultra.mesh.userData.seg !== seg) {
+      if (ultra.mesh) { mesh.remove(ultra.mesh); ultra.mesh.geometry.dispose() }
+      const g = new THREE.PlaneGeometry(1, 1, seg, seg).rotateX(-Math.PI / 2)
+      const m = g.attributes.position.count
+      for (const [name, size] of [['aOut', 1], ['aLand', 1], ['aAlt', 1], ['aFine', 4], ['aUltra', 4]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(m * size), size))
+      ultra.mesh = new THREE.Mesh(g, mat)
+      ultra.mesh.castShadow = ultra.mesh.receiveShadow = true
+      ultra.mesh.userData.seg = seg
+      mesh.add(ultra.mesh)
+    }
+    const F = fine.mesh.geometry.attributes, FP = F.position.array
+    const g = ultra.mesh.geometry, P = g.attributes.position, A = g.attributes
+    for (let q = 0; q < P.count; q++) {
+      const x = ultra.x0 + ((q % (seg + 1)) / seg) * ultra.size, z = ultra.z0 + (Math.floor(q / (seg + 1)) / seg) * ultra.size
+      const w = edgeIn(ultra, ULTRA_EDGE, x, z), id = idAt(x, z)
+      const out = !id && outside ? outside(x, z) : -1
+      const alt = id ? ultraAlt(x, z) : out >= 0 ? Math.min(1, out) : 0
+      P.setXYZ(q, x, out >= 0 ? reliefHeight(out) : id ? BASE + Math.pow(alt, RELIEF_POW) * RELIEF : SEA_FLOOR, z)
+      triOf(fine.x0, fine.z0, fine.size, fSeg, x, z) // ce que la pièce fine affiche ici
+      A.aLand.array[q] = atTri(F.aLand.array) * (1 - w) + (id ? 1 : 0) * w
+      A.aOut.array[q] = atTri(F.aOut.array) * (1 - w) + (out >= 0 ? 1 : 0) * w
+      A.aAlt.array[q] = alt
+      A.aFine.array.set([atTri(F.aFine.array, 4, 0), atTri(F.aFine.array, 4, 1), atTri(F.aFine.array, 4, 2), 0], q * 4)
+      A.aUltra.array.set([atTri(FP, 3, 1), atTri(F.aAlt.array), w, 1], q * 4)
+    }
+    for (const a of Object.values(A)) a.needsUpdate = true
+    g.computeBoundingSphere()
+    const e = 0.0001
+    cutU.value.set(ultra.x0 + e, ultra.z0 + e, ultra.x0 + ultra.size - e, ultra.z0 + ultra.size - e)
+  }
+  const hideUltra = () => { if (ultra.mesh) ultra.mesh.visible = false; ultra.lin = 0; ultraK.value = 0; cutU.value.set(9, 9, 9, 9) }
+  const ultraGround = (x, z) => { // hauteur affichée sur la pièce de l'élément (sélection)
+    const low = fineGround(x, z), id = idAt(x, z)
+    if (!id) return low
+    const hi = BASE + Math.pow(ultraAlt(x, z), RELIEF_POW) * RELIEF
+    return low + (hi - low) * edgeIn(ultra, ULTRA_EDGE, x, z) * ultraK.value
+  }
+  const surfaceAt = (x, z) => (inPiece(ultra, x, z) ? ultraGround(x, z) : inPiece(fine, x, z) ? fineGround(x, z) : groundAt(x, z))
 
   // Petits départements (Paris et sa couronne, Belfort, îles) : trop petits pour être visés.
   // Si le point touché est à moins de `radius` de l'un d'eux, c'est lui qu'on prend, le plus proche par son centre.
@@ -219,20 +303,20 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
     // voitures : vert = valeur 0..1, bleu = 255 si le département a une donnée
     setCars(list) { list.forEach((v, i) => { values[(i + 1) * 4 + 1] = Math.round((v ?? 0) * 255); values[(i + 1) * 4 + 2] = v == null ? 0 : 255 }); valueTex.needsUpdate = true },
     setPlans(list) { list.forEach((v, i) => { values[(i + 1) * 4] = Math.round(v * 255) }); valueTex.needsUpdate = true },
-    heightAt: (x, z) => MAP_Y + groundAt(x, z) * mesh.scale.y,
+    heightAt: (x, z) => mesh.position.y + groundAt(x, z) * mesh.scale.y,
     // Rayon → département : on descend le long du rayon dans le champ de hauteur, sans tester les 73 000 triangles.
     pick(ray, radius = 0) {
       const o = ray.origin, d = ray.direction
       if (d.y >= 0) return -1
       // le relief fin peut monter un peu plus haut que celui de base
-      const t0 = (MAP_Y + BASE + RELIEF * 1.6 - o.y) / d.y, t1 = (MAP_Y - o.y) / d.y
+      const t0 = (MAP_Y + BASE + RELIEF * 1.8 - o.y) / d.y, t1 = (MAP_Y - o.y) / d.y
       for (let s = 0; s <= 120; s++) {
         const t = t0 + ((t1 - t0) * s) / 120
         if (t < 0) continue
         const x = o.x + d.x * t, z = o.z + d.z * t
         if (Math.abs(x) > 0.5 || Math.abs(z) > 0.5) continue
         const dep = idAt(x, z)
-        if (dep && dep !== FOREIGN && o.y + d.y * t <= MAP_Y + surfaceAt(x, z) * mesh.scale.y) return snap(dep - 1, x, z, radius)
+        if (dep && dep !== FOREIGN && o.y + d.y * t <= mesh.position.y + surfaceAt(x, z) * mesh.scale.y) return snap(dep - 1, x, z, radius)
       }
       return -1
     },
@@ -267,10 +351,13 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
         const x = ((q % n) + 0.5) / n - 0.5, z = (Math.floor(q / n) + 0.5) / n - 0.5
         out[q] = Math.max(0, altAt(x, z) + (f[q] - bf[q] / bm[q]) * FINE_DETAIL)
       }
-      fine.grid = out; fine.n = n
+      fine.grid = out; fine.raw = f; fine.dec = dec; fine.n = n
     },
     hasFine: () => !!fine.grid,
-    setDetail(on) { fine.dens = FINE_DENS[on ? 1 : 0]; if (fine.mesh?.visible) placeFine(fine.x0 + fine.size / 2, fine.z0 + fine.size / 2) },
+    setDetail(on) {
+      fine.dens = FINE_DENS[on ? 1 : 0]; ultra.dens = ULTRA_DENS[on ? 1 : 0]
+      if (fine.mesh?.visible) placeFine(fine.x0 + fine.size / 2, fine.z0 + fine.size / 2)
+    },
     // Chaque image : `want` = vue Dedans ; (cx, cz) = le point visé. Le relief fin monte et redescend en ~0,6 s.
     updateFine(dt, want, cx, cz, still) {
       if (!fine.grid) return
@@ -280,7 +367,28 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
       }
       fine.lin = still ? (want ? 1 : 0) : Math.min(1, Math.max(0, fine.lin + (want ? dt : -dt) / 0.6))
       fineK.value = fine.lin * fine.lin * (3 - 2 * fine.lin)
-      if (!want && fine.lin === 0 && fine.mesh?.visible) { fine.mesh.visible = false; cut.value.set(9, 9, 9, 9) }
+      if (!want && fine.lin === 0 && fine.mesh?.visible) { fine.mesh.visible = false; cut.value.set(9, 9, 9, 9); hideUltra() }
+    },
+    // Dalles de l'élément : `meta` (tiles, n, have) et `tile(k)` → octets de la dalle k (vide si elle manque), rien tant qu'elle charge.
+    setTiles(meta, tile) { ultra.meta = meta; ultra.tile = tile },
+    // dalles qu'il faut autour de (cx, cz) ; celles qui n'existent pas (mer, étranger) n'y sont pas
+    tilesAround(cx, cz) {
+      const { tiles, have } = ultra.meta, h = (ULTRA_CELLS / SEG) * 0.5 + 2 / (tiles * ultra.meta.n)
+      const at = (v) => Math.min(tiles - 1, Math.max(0, Math.floor((v + 0.5) * tiles)))
+      const list = []
+      for (let j = at(cz - h); j <= at(cz + h); j++) for (let i = at(cx - h); i <= at(cx + h); i++) if (have.includes(j * tiles + i)) list.push(j * tiles + i)
+      return list
+    },
+    // Chaque image : `want` = vue Dedans, un élément sélectionné, ses dalles chargées ; (cx, cz) = l'élément.
+    // Changer d'élément : la pièce redescend d'abord, puis remonte au nouvel endroit.
+    updateUltra(dt, want, cx, cz, still) {
+      if (!fine.mesh?.visible || !fine.raw) { if (ultra.mesh?.visible) hideUltra(); return }
+      const here = ultra.mesh?.visible && Math.hypot(cx - ultra.cx, cz - ultra.cz) < 1e-4
+      const go = want && (here || ultra.lin === 0)
+      if (go && !here) { placeUltra(cx, cz); ultra.mesh.visible = true }
+      ultra.lin = still ? (go ? 1 : 0) : Math.min(1, Math.max(0, ultra.lin + (go ? dt / 0.9 : -dt / 0.35)))
+      ultraK.value = ultra.lin * ultra.lin * (3 - 2 * ultra.lin)
+      if (!go && ultra.lin === 0 && ultra.mesh?.visible) hideUltra()
     },
     update() {},
   }

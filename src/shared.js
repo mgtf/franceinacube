@@ -2,6 +2,8 @@ import * as THREE from 'three/webgpu'
 
 export const BLOCK_H = 0.33 // hauteur du bloc plein au fond du cube
 export const MAP_Y = -0.5 + BLOCK_H // altitude de la carte
+// surface de la mer, au-dessus de la carte ; le relief s'écrase autour d'elle : la terre reste toujours hors de l'eau
+export const SEA_LEVEL = 0.004
 
 // Bitmap 8×8 généré en code : seul "asset" de la scène. Sert de grain, de tirage par cellule et de stries.
 function makeBitmap(filter) {

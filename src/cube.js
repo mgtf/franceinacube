@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { color, float, vec2, vec3, mix, pow, abs, max, dot, sin, normalize, smoothstep, texture, time, uniform, normalView, positionViewDirection, positionWorld } from 'three/tsl'
-import { BLOCK_H, MAP_Y, bitmap } from './shared.js'
+import { BLOCK_H, MAP_Y, SEA_LEVEL, bitmap } from './shared.js'
 
 // depth : { data: Uint8Array, n } grille de profondeur (0 = rivage, 255 = le plus profond), ou null
 export const seaDetail = uniform(0) // 1 en hi poly : le relief des fonds se lit sous l'eau
@@ -72,7 +72,7 @@ export function buildCube(depth = null) {
   seaMat.colorNode = water.mul(seaGrain.mul(0.14).add(0.93))
   seaMat.emissiveNode = color(0x9fd8ff).mul(graze.mul(0.35))
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(0.998, 0.998).rotateX(-Math.PI / 2), seaMat)
-  sea.position.y = MAP_Y + 0.004
+  sea.position.y = MAP_Y + SEA_LEVEL
   sea.receiveShadow = true
   g.add(sea)
 

@@ -10,7 +10,7 @@ import { buildShips } from './layers/ships.js'
 import { buildPoofs } from './poof.js'
 import { buildSky, demoSky, skyFade, skyFrame, skyGone, skyShow } from './layers/sky.js'
 import { buildUi, fatal } from './ui.js'
-import { MAP_Y } from './shared.js'
+import { MAP_Y, SEA_LEVEL } from './shared.js'
 
 async function start() {
   // WebGPU uniquement : aucun repli WebGL.
@@ -63,7 +63,7 @@ async function start() {
   const WHEEL_GAP = 120 // ms de silence qui séparent deux gestes
   const FOV = 34, TOP_FOV = 3
   // amplification du relief selon la distance de la caméra : 1 = celle du maillage, prévue pour la vue Cube
-  const RELIEF = [[0.66, 0.3], [1.3, 0.58], [1.9, 0.78], [3.95, 1]]
+  const RELIEF = [[0.66, 0.2], [1.3, 0.55], [1.9, 0.78], [3.95, 1]]
   function reliefAt(d) {
     if (d <= RELIEF[0][0]) return RELIEF[0][1]
     for (let i = 1; i < RELIEF.length; i++) if (d <= RELIEF[i][0]) { const [d0, r0] = RELIEF[i - 1], [d1, r1] = RELIEF[i]; return r0 + ((d - d0) / (d1 - d0)) * (r1 - r0) }
@@ -168,6 +168,27 @@ async function start() {
       fineLoad = bin(g.file).then((grid) => france.setFine({ grid, n: g.n, cap: g.capMeters, altMax: data.grids.height.altMax }))
     }
     france.updateFine(dt, !!wantFine(), view.target.x, view.target.z, still)
+    ultraTerrain(dt)
+  }
+  // Relief de l'élément sélectionné (dalles de 256², 64 Ko) : les quelques dalles autour de lui, chargées à la demande puis gardées.
+  const tiles = new Map() // n° de dalle → octets ; null pendant le chargement ; vide si elle n'a pas pu venir
+  if (data.grids.heightTiles) france.setTiles(data.grids.heightTiles, (k) => tiles.get(k))
+  function tilesReady(cx, cz) {
+    const t = data.grids.heightTiles
+    let ok = true
+    for (const k of france.tilesAround(cx, cz)) {
+      if (!tiles.has(k)) {
+        tiles.set(k, null)
+        bin(`${t.dir}t-${k % t.tiles}-${Math.floor(k / t.tiles)}.bin`).then((g) => tiles.set(k, g), () => tiles.set(k, new Uint8Array(0)))
+      }
+      if (!tiles.get(k)) ok = false
+    }
+    return ok
+  }
+  function ultraTerrain(dt) {
+    // l'élément est au centre et la caméra arrivée : sa pièce monte ; on la recalcule pour un autre élément
+    const want = wantFine() && focus && data.grids.heightTiles && france.hasFine() && Math.hypot(view.target.x - view.goal.x, view.target.z - view.goal.z) < 0.004
+    france.updateUltra(dt, !!(want && tilesReady(view.goal.x, view.goal.z)), view.goal.x, view.goal.z, still)
   }
   const neighbors = nbGrid ? buildNeighbors(nbGrid, data.grids.height.altMax, france, data.deps.filter((d) => d.code.length > 2).map((d) => d.c)) : null
   if (neighbors) scene.add(neighbors)
@@ -393,9 +414,11 @@ async function start() {
     skyFade.value += ((focus && !top.on ? 0.3 : 1) - skyFade.value) * (still ? 1 : Math.min(1, dt * 3)) // de près, les nuages laissent voir l'élément ; vus de dessus, ils restent pleins
     // Relief : très amplifié vu de loin pour se lire, de moins en moins à mesure qu'on s'approche. Le ciel, posé sur le relief, suit.
     const relief = reliefAt(view.dist)
-    for (const m of Object.values(maps)) m.terrain.mesh.scale.y = relief
-    if (neighbors) neighbors.scale.y = relief
-    if (sky) { sky.scale.y = relief; sky.position.y = MAP_Y * (1 - relief) } // même étirement que le terrain, autour du niveau de la mer
+    // L'étirement se fait autour de la surface de la mer : la terre la plus basse reste hors de l'eau, les fonds dessous.
+    const pivot = (o) => { o.scale.y = relief; o.position.y = MAP_Y + SEA_LEVEL * (1 - relief) } // objets dont y = 0 est la carte
+    for (const m of Object.values(maps)) pivot(m.terrain.mesh)
+    if (neighbors) pivot(neighbors)
+    if (sky) { sky.scale.y = relief; sky.position.y = (MAP_Y + SEA_LEVEL) * (1 - relief) } // le ciel est posé en coordonnées de la scène
     sky?.userData.update(dt)
     poofs.update(dt)
     syncDetail() // la vue peut changer à la molette, au pincement, au toucher
