@@ -13,7 +13,7 @@ export function buildUi(data, state, onChange, viewList, onView, onSky) {
   if (data.grids.water) layers.push({ key: 'water', label: 'Fleuves et lacs', hint: `${data.grids.water.rivers.toLocaleString('fr-FR')} cours d'eau de plus de 25 km, ${data.grids.water.lakes} lacs` })
   if (data.sky) layers.push({ key: 'sky', label: 'Ciel', hint: 'nuages, vent, pluie, brouillard, orage : relevés des stations météo' })
   layers.push({ key: 'top', label: 'Vue de dessus', hint: 'à la verticale, nord en haut, sans perspective : on voit ce que survolent les nuages' })
-  layers.push({ key: 'hi', label: 'Hi poly', hint: 'maillages détaillés : navires, fonds marins · éteint : low poly, le plus léger' })
+  layers.push({ key: 'hi', label: 'Hi poly', hint: 'maillages détaillés, reflets dans l’eau, ombres de contact, profondeur de champ · éteint : low poly, le plus léger' })
   const box = document.getElementById('layers')
   const rows = {}
   let storm = null, strikes = 0, stormTimer = 0, skyWhen = null, skyRain = null, skyAt = 0

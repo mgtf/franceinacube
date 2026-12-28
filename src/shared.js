@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { float, uniform } from 'three/tsl'
+import { float, screenUV, texture, uniform } from 'three/tsl'
 
 export const BLOCK_H = 0.33 // hauteur du bloc plein au fond du cube
 export const MAP_Y = -0.5 + BLOCK_H // altitude de la carte
@@ -9,6 +9,12 @@ export const SEA_LEVEL = 0.004
 // Altitude réelle (vue Près) : `trueK` va de 0 (relief amplifié) à 1 (altitudes à l'échelle du plan, à peine exagérées).
 // `reliefU` = l'étirement vertical du moment (voir main.js) : les hauteurs vraies sont données en coordonnées de la scène.
 export const trueK = uniform(0), reliefU = uniform(1)
+// directions des deux lumières principales, vues de la maquette : la verrière et le projecteur chaud (voir lights.js)
+export const SUN_DIR = new THREE.Vector3(0.9, 3.4, 0.7).normalize(), KEY_DIR = new THREE.Vector3(1.5, 1.99, 1.15).normalize()
+// reflet du relief dans l'eau (hi poly) : une image de la taille de l'écran, noire tant que la chaîne complète ne la dessine pas
+const black = new THREE.DataTexture(new Uint8Array(4), 1, 1)
+black.needsUpdate = true
+export const seaMirror = texture(black, screenUV)
 const TRUE_LIFT = 0.00025 // la terre la plus basse, posée juste au-dessus de l'eau
 const TRUE_EXAG = 5 // de près, une légère exagération garde le relief lisible
 // hauteur locale (avant l'étirement) qui place l'altitude normalisée `alt` à sa vraie hauteur ; `scale` = unités de scène par altitude 1

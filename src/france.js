@@ -1,10 +1,11 @@
 import * as THREE from 'three/webgpu'
-import { attribute, color, float, vec2, vec3, abs, mix, step, smoothstep, texture, uniform, positionWorld, positionLocal, max, min } from 'three/tsl'
-import { MAP_Y, bitmap, bitmapSoft, trueK, trueHeight, trueHeightJs } from './shared.js'
+import { attribute, cameraPosition, color, float, vec2, vec3, abs, dot, floor, fract, fwidth, mix, normalFlat, step, smoothstep, texture, transformNormalToView, uniform, positionWorld, positionLocal, max, normalize, pow } from 'three/tsl'
+import { MAP_Y, bitmap, bitmapSoft, trueK, trueHeight, trueHeightJs, SUN_DIR } from './shared.js'
 import { plansGlow } from './layers/plans.js'
 import { carsOn, CAR_COLORS } from './layers/cars.js'
 import { waterOver } from './layers/water.js'
 
+const DPR = Math.min(devicePixelRatio, 2) // densité de l'écran, comme le moteur de rendu : les traits se règlent en pixels « logiques »
 const SEG = 191 // 192×192 sommets, ~73 000 triangles : budget mobile
 const BASE = 0.006, SEA_FLOOR = -0.01
 const RELIEF = 0.2, RELIEF_POW = 0.8 // relief volontairement amplifié : le fond de carte doit se lire d'un coup d'œil
@@ -41,6 +42,23 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
   const idAt = (x, z) => {
     const i = Math.floor((x + 0.5) * ID_N), j = Math.floor((z + 0.5) * ID_N)
     return i < 0 || j < 0 || i >= ID_N || j >= ID_N ? 0 : ids[j * ID_N + i]
+  }
+  // Terre ou mer pour les pièces fines, avec la même courbe que les limites dessinées par le shader : la côte n'est plus un escalier.
+  // La terre déborde un peu de la courbe, pour porter le trait de la sélection. Contre un pays voisin, la frontière reste celle de la grille.
+  const COAST = 0.35
+  const solidAt = (x, z) => {
+    const px = 1 / ID_N, id = idAt(x, z)
+    let same = true, foreign = false
+    const near = []
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const n = idAt(x + a * px, z + b * px); near.push(n); if (!n !== !id) same = false }
+    if (same) return !!id
+    if (outside) for (let q = 0; q < 9 && !foreign; q++) if (!near[q]) foreign = outside(x + ((q % 3) - 1) * px, z + (Math.floor(q / 3) - 1) * px) >= 0
+    if (foreign) return !!id
+    const fx = (x + 0.5) * ID_N, fz = (z + 0.5) * ID_N, u = fx - Math.floor(fx), v = fz - Math.floor(fz)
+    const w = (t) => [0.5 * (1 - t) * (1 - t), 0.75 - (t - 0.5) * (t - 0.5), 0.5 * t * t], wx = w(u), wz = w(v)
+    let share = 0
+    for (let q = 0; q < 9; q++) if (near[q]) share += wx[q % 3] * wz[Math.floor(q / 3)]
+    return share > COAST
   }
   const altAt = (x, z) => { // altitude normalisée 0..1, bilinéaire
     const fx = Math.min(H_N - 1.001, Math.max(0, (x + 0.5) * H_N - 0.5)), fz = Math.min(H_N - 1.001, Math.max(0, (z + 0.5) * H_N - 0.5))
@@ -89,18 +107,30 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
   const hoverId = uniform(0), selectedId = uniform(0) // index + 1, 0 = aucun
   const uvMap = positionWorld.xz.add(0.5)
   const px = 1 / ID_N
-  const id = texture(idTex, uvMap).r.mul(255)
-  const idE = texture(idTex, uvMap.add(vec2(px, 0))).r.mul(255), idS = texture(idTex, uvMap.add(vec2(0, px))).r.mul(255)
-  const border = step(0.5, abs(id.sub(idE)).add(abs(id.sub(idS)))) // limite de département ou trait de côte
+  // La grille des identifiants est grossière (~2,5 km) : lue telle quelle, chaque limite serait un escalier. On lit les neuf points
+  // voisins et on donne à chaque département sa part, pondérée par la distance (spline quadratique) : le plus présent l'emporte,
+  // et la limite, là où les parts s'égalent, devient une courbe.
+  const cell = floor(uvMap.div(px)), f = fract(uvMap.div(px)), g = f.oneMinus()
+  const idNear = (i, j) => texture(idTex, cell.add(vec2(i + 0.5, j + 0.5)).mul(px)).r.mul(255)
+  const rows = [-1, 0, 1].map((j) => vec3(idNear(-1, j), idNear(0, j), idNear(1, j)).toVar())
+  const spline = (lo, mid, hi) => vec3(lo.mul(lo).mul(0.5), float(0.75).sub(mid.mul(mid)), hi.mul(hi).mul(0.5))
+  const wx = spline(g.x, f.x.sub(0.5), f.x).toVar(), wz = spline(g.y, f.y.sub(0.5), f.y).toVar()
+  const shareOf = (c) => dot(wz, vec3(...rows.map((r) => dot(wx, step(abs(r.sub(c)), vec3(0.5))))))
+  const west = f.x.lessThan(0.5), north = f.y.lessThan(0.5)
+  const sideOf = (r) => west.select(r.x, r.z)
+  const rivals = [rows[1].y, sideOf(rows[1]), north.select(rows[0].y, rows[2].y), north.select(sideOf(rows[0]), sideOf(rows[2]))]
+  let best = vec2(rivals[0], shareOf(rivals[0]).mul(step(0.5, rivals[0]))).toVar() // (identifiant, part) ; la mer ne l'emporte jamais sur une terre
+  for (const r of rivals.slice(1)) { const c = vec2(r, shareOf(r).mul(step(0.5, r))).toVar(); best = c.y.greaterThan(best.y).select(c, best).toVar() }
+  const id = best.x
+  // Distance à une limite, en points de la grille et en pixels d'écran : un trait garde une largeur fine à l'écran, sans jamais dépasser celle de la grille.
+  const edgeDist = (s) => { const d = abs(s.sub(0.5)); return { cells: d.div(0.75), pixels: d.div(max(fwidth(s), 1e-4)).div(DPR) } }
+  const line = (e, cells, pixels) => smoothstep(cells * 0.6, cells, e.cells).oneMinus().mul(smoothstep(pixels - 1, pixels, e.pixels).oneMinus())
+  const border = line(edgeDist(best.y), 0.75, 2.2) // limite de département ou trait de côte
   const isHover = float(1).sub(step(0.5, abs(id.sub(hoverId)))), isSel = float(1).sub(step(0.5, abs(id.sub(selectedId))))
-  // Contour de la sélection : là où « sélectionné ou non » change entre des points voisins, des deux côtés de la limite,
-  // donc un trait fermé et continu, côte comprise. Un liseré sombre plus large le détache des terrains clairs.
-  const selAt = (dx, dy) => float(1).sub(step(0.5, abs(texture(idTex, uvMap.add(vec2(dx, dy).mul(px))).r.mul(255).sub(selectedId))))
-  const ring = (w) => {
-    const a = selAt(w, 0), b = selAt(-w, 0), c = selAt(0, w), d = selAt(0, -w)
-    return max(max(a, b), max(c, d)).sub(min(min(a, b), min(c, d))).mul(step(0.5, selectedId))
-  }
-  const selLine = ring(1.3), selHalo = ring(2.8)
+  // Contour de la sélection : la courbe où sa part passe par la moitié, donc un trait fermé et continu, côte comprise.
+  // Un liseré sombre plus large le détache des terrains clairs.
+  const selEdge = edgeDist(shareOf(selectedId)), hasSel = step(0.5, selectedId)
+  const selLine = line(selEdge, 0.6, 3).mul(hasSel), selHalo = line(selEdge, 0.66, 7).mul(hasSel)
   const value = texture(valueTex, vec2(id.add(0.5).div(256), 0.5))
   const plan = value.r
 
@@ -137,13 +167,29 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
   // Voitures : la teinte du département recouvre la couleur d'altitude ; le relief reste lisible par l'éclairage.
   const tint = mix(color(CAR_COLORS[0]), color(CAR_COLORS[1]), value.g)
   const foreign = step(FOREIGN - 0.5, id)
-  const surface = mix(mix(ramp, tint, value.b.mul(carsOn).mul(0.82)), color(0x6d6f68), foreign)
+  // Matière : la roche affleure sur les pentes, et un grain de relief creuse la lumière de près (il s'efface de loin, où il scintillerait).
+  const tinted = value.b.mul(carsOn).mul(0.82)
+  const steep = smoothstep(0.25, 0.75, normalFlat.dot(transformNormalToView(vec3(0, 1, 0))).oneMinus())
+  const rock = mix(ramp, mix(color(0x5f564b), color(0x8b8780), smoothstep(0.1, 0.5, a)), steep.mul(0.55))
+  const toEye = cameraPosition.sub(positionWorld), closeUp = smoothstep(0.35, 1.1, toEye.length()).oneMinus()
+  const bump = (k, turn) => texture(bitmapSoft, vec2(positionWorld.x.mul(turn).sub(positionWorld.z), positionWorld.x.add(positionWorld.z.mul(turn))).mul(k)).rg.sub(0.52)
+  const tilt = bump(37, 0.62).add(bump(97, -0.41)).mul(closeUp).mul(smoothstep(0.02, 0.3, a).mul(0.45).add(0.12))
+  // Neige : de rares cristaux renvoient la lumière droit vers l'œil. Fixes au sol, ils ne s'allument que quand la caméra bouge.
+  const crystal = positionWorld.xz.mul(2600), flake = texture(bitmap, floor(crystal).add(0.5).div(8)).rgb
+  const glint = pow(max(dot(normalize(flake.sub(0.5).add(vec3(0, 0.55, 0))), normalize(normalize(toEye).add(vec3(...SUN_DIR.toArray())))), 0), 90)
+  const sparkle = glint.mul(smoothstep(0.12, 0.38, fract(crystal).sub(0.5).length()).oneMinus()).mul(smoothstep(0.42, 0.6, a)).mul(tinted.oneMinus()).mul(smoothstep(0.5, 1.6, toEye.length()).oneMinus())
+  const surface = mix(mix(rock, tint, tinted), color(0x6d6f68), foreign)
   // Fleuves et lacs : l'eau recouvre la couleur du sol (et la teinte des départements), et brille un peu
   const wet = water ? waterOver(surface) : null
-  if (wet) mat.roughnessNode = wet.roughness
-  const ground = (wet ? wet.color : surface).mul(patches.mul(0.2).add(0.88)).mul(pixel.mul(0.06).add(0.97)).mul(mix(1, 0.55, border)).mul(isHover.mul(0.25).add(isSel.mul(0.35)).add(1))
+  const bumped = normalize(normalFlat.add(transformNormalToView(vec3(tilt.x, 1, tilt.y))).sub(transformNormalToView(vec3(0, 1, 0))))
+  mat.normalNode = bumped
+  if (wet) {
+    mat.roughnessNode = wet.roughness
+    mat.normalNode = normalize(mix(bumped, transformNormalToView(vec3(0, 1, 0)), wet.wet.mul(0.85))) // l'eau est plane : pas de facettes du terrain dans son reflet
+  }
+  const ground = (wet ? wet.color : surface).mul(patches.mul(0.2).add(0.88)).mul(pixel.mul(0.06).add(0.97)).mul(mix(1, 0.55, border)).mul(isHover.mul(0.25).add(isSel.mul(0.22)).add(1))
   mat.colorNode = mix(shore, ground, inland).mul(mix(1, 0.25, selHalo))
-  mat.emissiveNode = plansGlow(plan).mul(0.75).mul(inland).mul(selHalo.oneMinus()).add(color(0xffffff).mul(selLine.mul(1.1)))
+  mat.emissiveNode = plansGlow(plan).mul(0.75).mul(inland).mul(selHalo.oneMinus()).add(color(0xffffff).mul(selLine.mul(1.1))).add(color(0xf2f8ff).mul(sparkle.mul(inland).mul(1.4)))
 
   if (outside) { // la France s'arrête sur la frontière : au-delà, c'est le fil de fer des voisins
     mat.opacityNode = float(1).sub(nearOut.mul(float(1).sub(step(0.5, land))))
@@ -200,7 +246,7 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
     const g = fine.mesh.geometry, P = g.attributes.position, A = g.attributes
     for (let q = 0; q < P.count; q++) {
       const x = fine.x0 + ((q % (seg + 1)) / seg) * fine.size, z = fine.z0 + (Math.floor(q / (seg + 1)) / seg) * fine.size
-      const w = edgeOf(x, z), id = idAt(x, z)
+      const w = edgeOf(x, z), id = solidAt(x, z)
       const out = !id && outside ? outside(x, z) : -1
       const alt = id ? fineAlt(x, z) : out >= 0 ? Math.min(1, out) : 0
       const y = out >= 0 ? reliefHeight(out) : id ? BASE + Math.pow(alt, RELIEF_POW) * RELIEF : SEA_FLOOR
@@ -264,7 +310,7 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
     const g = ultra.mesh.geometry, P = g.attributes.position, A = g.attributes
     for (let q = 0; q < P.count; q++) {
       const x = ultra.x0 + ((q % (seg + 1)) / seg) * ultra.size, z = ultra.z0 + (Math.floor(q / (seg + 1)) / seg) * ultra.size
-      const w = edgeIn(ultra, ULTRA_EDGE, x, z), id = idAt(x, z)
+      const w = edgeIn(ultra, ULTRA_EDGE, x, z), id = solidAt(x, z)
       const out = !id && outside ? outside(x, z) : -1
       const alt = id ? ultraAlt(x, z) : out >= 0 ? Math.min(1, out) : 0
       P.setXYZ(q, x, out >= 0 ? reliefHeight(out) : id ? BASE + Math.pow(alt, RELIEF_POW) * RELIEF : SEA_FLOOR, z)
@@ -392,6 +438,9 @@ export function buildTerrain({ deps, ids, idN: ID_N, height, hN: H_N, outside = 
     // Chaque image : `want` = vue Dedans ; (cx, cz) = le point visé. Le relief fin monte et redescend en ~0,6 s.
     updateFine(dt, want, cx, cz, still) {
       if (!fine.grid) return
+      // au bord du plateau, la pièce bute avant d'atteindre le point visé : on le compare à sa place possible, sinon elle se recalculerait à chaque image
+      const stay = (v) => Math.min(0.5 - fine.size / 2, Math.max(fine.size / 2 - 0.5, v))
+      cx = stay(cx); cz = stay(cz)
       if (want && (!fine.mesh?.visible || Math.max(Math.abs(cx - fine.x0 - fine.size / 2), Math.abs(cz - fine.z0 - fine.size / 2)) > FINE_MOVE)) {
         placeFine(cx, cz)
         fine.mesh.visible = true

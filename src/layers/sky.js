@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { float, fract, mix, sin, cos, time, uniform, uv, vec2, vec3, vec4, varying, texture, instanceIndex, positionLocal, positionGeometry, screenCoordinate, attribute, cameraProjectionMatrix, modelViewMatrix } from 'three/tsl'
+import { float, fract, mix, sin, cos, time, uniform, uv, vec2, vec3, vec4, varying, texture, instanceIndex, positionLocal, positionGeometry, screenCoordinate, attribute, cameraProjectionMatrix, cameraViewMatrix, dot, modelViewMatrix } from 'three/tsl'
+import { SUN_DIR, KEY_DIR } from '../shared.js'
 
 // Ciel observé (SYNOP, Météo-France) en habillage de jeu vidéo : nuages cotonneux en volume, flèches de vent, pluie, nappes de brouillard, éclairs rares.
 // Tout est instancié et animé dans le shader ; seul l'éclair est piloté en JS. La scène reste calme : mouvements lents, peu d'objets.
@@ -149,7 +150,12 @@ function clouds(stations, heightAt, rnd) {
   const keep = varying(w[0]).add(varying(w[1]).mul(o.oneMinus())).add(varying(w[2]).mul(o.oneMinus().pow(2))).add(varying(w[3]))
   puff.opacityNode = mix(density, eaten, varying(w[0])).mul(keep).mul(CLOUD_OPACITY).mul(varying(shape.w)).mul(skyFade)
   const height = varying(look.z.add(turned.y.mul(14))).clamp(0, 1) // haut du nuage et haut de chaque flocon : au soleil
-  puff.colorNode = mix(vec3(0.42, 0.48, 0.58), vec3(1, 0.98, 0.95), height.mul(height.oneMinus().mul(0.6).add(0.4)).add(height.mul(0.25)).clamp(0, 1)).mul(varying(look.w))
+  // Volume : chaque flocon est éclairé comme une boule, par la verrière (du dessus) et par le projecteur chaud (un flanc doré) ;
+  // là où il s'effiloche, la lumière le traverse et l'éclaircit.
+  const side = varying(turned.div(shape.xy).mul(2)), round = vec3(side, side.dot(side).oneMinus().max(0.05).sqrt()).normalize()
+  const lit = (d) => dot(round, varying(cameraViewMatrix.mul(vec4(d.x, d.y, d.z, 0)).xyz)).mul(0.5).add(0.5)
+  const glow = lit(SUN_DIR).mul(0.42).add(0.58), gold = vec3(1, 0.62, 0.3).mul(lit(KEY_DIR).pow(3).mul(0.14)), thin = density.oneMinus().mul(0.08)
+  puff.colorNode = mix(vec3(0.42, 0.48, 0.58), vec3(1, 0.98, 0.95), height.mul(height.oneMinus().mul(0.6).add(0.4)).add(height.mul(0.25)).clamp(0, 1)).mul(glow.add(thin)).add(gold).mul(varying(look.w))
   const puffs = new THREE.InstancedMesh(quad, puff, all.length)
   puffs.frustumCulled = false
 

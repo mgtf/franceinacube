@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { buildCube, seaDetail } from './cube.js'
+import { SHORE_REACH, buildCube, seaDetail } from './cube.js'
 import { buildTerrain } from './france.js'
 import { buildNeighbors, neighborAlt } from './neighbors.js'
 import { buildLights, buildPipeline } from './lights.js'
@@ -28,7 +28,7 @@ async function start() {
   if (skyData) data.sky = skyData
   const skyDemo = new URLSearchParams(location.search).get('meteo') === 'demo'
 
-  const renderer = new THREE.WebGPURenderer({ antialias: true })
+  const renderer = new THREE.WebGPURenderer({ antialias: false }) // l'anticrénelage se fait dans la passe de rendu (lights.js), pas sur l'écran
   await renderer.init()
   if (!renderer.backend.isWebGPUBackend) return fatal('WebGPU requis : le moteur n’a pas pu démarrer en WebGPU.')
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
@@ -179,7 +179,8 @@ async function start() {
   const nbGrid = nbMeta && { ...nbMeta, bin: await bin(nbMeta.file) }
   // altitude réelle (vue Près) : mètres par unité de scène, d'après la projection (une unité = 1/scale degré de latitude)
   const trueFrance = data.grids.height.altMax / (111200 / data.proj.scale)
-  const france = buildTerrain({ deps: data.deps, ids, idN: data.grids.ids.n, height, hN: data.grids.height.n, outside: nbGrid && neighborAlt(nbGrid, data.grids.height.altMax), trueScale: trueFrance, water: !!data.grids.water })
+  const abroad = nbGrid && neighborAlt(nbGrid, data.grids.height.altMax)
+  const france = buildTerrain({ deps: data.deps, ids, idN: data.grids.ids.n, height, hN: data.grids.height.n, outside: abroad, trueScale: trueFrance, water: !!data.grids.water })
   scene.add(france.mesh)
   // Relief fin de la vue Dedans (BD ALTI, 1024², 1 Mo) : chargé la première fois qu'on y entre, puis gardé.
   let fineLoad = null
@@ -218,6 +219,8 @@ async function start() {
   // Cartes : la France entière, et une carte locale par zone d'outre-mer, chargée au premier clic sur l'île.
   // Chaque carte a ses fonds de base, et des fonds détaillés (hi poly, 512²) chargés à la première demande puis gardés.
   const maps = { france: { terrain: france, depth, centers: null, hi: data.grids.depthHi && { file: data.grids.depthHi.file, fix: (g) => shoreHalo(g, data.grids.depthHi.n, ids, data.grids.ids.n, islands) } } }
+  maps.france.shore = shoreDistance(ids, data.grids.ids.n, abroad && ((x, z) => abroad(x, z) >= 0))
+  cube.userData.setShore(maps.france.shore)
   function depthOf(key) {
     const m = maps[key], hi = m.hi
     if (!hiPoly() || !hi) return m.depth
@@ -239,6 +242,7 @@ async function start() {
     current = key
     T().mesh.visible = true
     if (maps[key].depth) cube.userData.setDepth?.(depthOf(key))
+    cube.userData.setShore(maps[key].shore)
     apply()
   }
   async function enterLocal(dep) {
@@ -249,7 +253,7 @@ async function start() {
       const terrain = buildTerrain({ deps: data.deps, ids: b.subarray(0, n2), idN: zone.n, height: b.subarray(n2, 2 * n2), hN: zone.n, trueScale: data.grids.height.altMax / (zone.km * 1000) })
       terrain.mesh.visible = false
       scene.add(terrain.mesh)
-      maps[key] = { terrain, depth: b.slice(2 * n2, 3 * n2), centers: zone.centers, hi: zone.hi && { file: zone.hi.file } }
+      maps[key] = { terrain, shore: shoreDistance(b.subarray(0, n2), zone.n), depth: b.slice(2 * n2, 3 * n2), centers: zone.centers, hi: zone.hi && { file: zone.hi.file } }
     }
     const from = data.deps[dep].c
     show(key)
@@ -281,7 +285,7 @@ async function start() {
     ui.setSky(frame, i)
     apply()
   }
-  const lights = buildLights(scene)
+  const lights = buildLights(scene, renderer)
   const pipeline = buildPipeline(renderer, scene, camera)
 
   const state = {
@@ -476,21 +480,17 @@ async function start() {
     fade(dt)
     fineWater(dt)
     ships.userData.update()
-    pipeline.render()
+    lights.aimShadow(view.target, view.dist * 0.42 * Math.max(1, camera.aspect))
+    pipeline.render(still ? 1 : dt, hiPoly(), camera.position.distanceTo(view.target), view.dist)
   })
 }
 
 start().catch((e) => { console.error(e); fatal(`Erreur au démarrage : ${e.message}`) })
 
-// Les îles d'outre-mer ne sont pas à leur vraie place : la profondeur mesurée sous elles est celle du golfe de Gascogne.
-// On leur rend un rivage clair : la profondeur remonte vers 0 à l'approche de leur côte. Même largeur quelle que soit la grille.
-function shoreHalo(depth, n, ids, idN, centers) {
-  const HALO = 0.036, REACH = 0.07 // largeur du halo, rayon autour du centre d'une île (scène)
-  const isLand = (i, j) => ids[Math.floor(((j + 0.5) / n) * idN) * idN + Math.floor(((i + 0.5) / n) * idN)] !== 0
-  const near = (i, j) => centers.some((c) => Math.hypot(c[0] - ((i + 0.5) / n - 0.5), c[1] - ((j + 0.5) / n - 0.5)) < REACH)
-  // distance (en mailles) à la terre des îles : deux passes de chanfrein, linéaire en taille de grille
+// Distance (en mailles) de chaque point d'une grille n×n à la zone `seed(i, j)` : deux passes de chanfrein, linéaire en taille de grille.
+function distances(n, seed) {
   const dist = new Float32Array(n * n).fill(1e9)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (isLand(i, j) && near(i, j)) dist[j * n + i] = 0
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (seed(i, j)) dist[j * n + i] = 0
   const D = Math.SQRT2
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     let v = dist[j * n + i]
@@ -504,6 +504,44 @@ function shoreHalo(depth, n, ids, idN, centers) {
     if (j < n - 1) { v = Math.min(v, dist[(j + 1) * n + i] + 1); if (i < n - 1) v = Math.min(v, dist[(j + 1) * n + i + 1] + D); if (i) v = Math.min(v, dist[(j + 1) * n + i - 1] + D) }
     dist[j * n + i] = v
   }
+  return dist
+}
+
+// Deux octets par point pour l'écume (cube.js) : la distance à la côte (0 = terre, 255 = SHORE_REACH et au-delà) et l'ouverture sur le large.
+// `foreign(x, z)` : terre voisine, où l'eau n'est pas la mer ; l'écume ne suit pas les frontières terrestres.
+function shoreDistance(ids, n, foreign) {
+  const abroad = (i, j) => !!foreign?.((i + 0.5) / n - 0.5, (j + 0.5) / n - 0.5)
+  const toLand = distances(n, (i, j) => ids[j * n + i] !== 0), toSea = distances(n, (i, j) => ids[j * n + i] === 0 && !abroad(i, j))
+  // un lissage : sans lui, le front des vagues suivrait les marches de la grille
+  const soft = toLand.slice()
+  for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+    const q = j * n + i
+    if (toLand[q]) soft[q] = (4 * toLand[q] + 2 * (toLand[q - 1] + toLand[q + 1] + toLand[q - n] + toLand[q + n]) + toLand[q - n - 1] + toLand[q - n + 1] + toLand[q + n - 1] + toLand[q + n + 1]) / 16
+  }
+  // ouverture sur le large : part de mer dans un carré autour du point (table des sommes cumulées)
+  const OPEN = 11, W = n + 1, sum = new Float64Array(W * W)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) sum[(j + 1) * W + i + 1] = (ids[j * n + i] ? 0 : 1) + sum[j * W + i + 1] + sum[(j + 1) * W + i] - sum[j * W + i]
+  const openAt = (i, j) => {
+    const a = Math.max(0, i - OPEN), b = Math.min(n, i + OPEN + 1), c = Math.max(0, j - OPEN), d = Math.min(n, j + OPEN + 1)
+    return (sum[d * W + b] - sum[c * W + b] - sum[d * W + a] + sum[c * W + a]) / ((b - a) * (d - c))
+  }
+  const out = new Uint8Array(n * n * 2), COASTAL = 5 // plus loin de la mer, c'est l'intérieur des terres : rien dessous, on le voit par la tranche aux frontières
+  for (let q = 0; q < n * n; q++) {
+    const away = soft[q] / n / SHORE_REACH
+    const none = away > 0 ? away >= 1 || abroad(q % n, Math.floor(q / n)) : toSea[q] > COASTAL
+    out[q * 2] = none ? 255 : Math.round(255 * away)
+    out[q * 2 + 1] = Math.round(255 * openAt(q % n, Math.floor(q / n)))
+  }
+  return out
+}
+
+// Les îles d'outre-mer ne sont pas à leur vraie place : la profondeur mesurée sous elles est celle du golfe de Gascogne.
+// On leur rend un rivage clair : la profondeur remonte vers 0 à l'approche de leur côte. Même largeur quelle que soit la grille.
+function shoreHalo(depth, n, ids, idN, centers) {
+  const HALO = 0.036, REACH = 0.07 // largeur du halo, rayon autour du centre d'une île (scène)
+  const isLand = (i, j) => ids[Math.floor(((j + 0.5) / n) * idN) * idN + Math.floor(((i + 0.5) / n) * idN)] !== 0
+  const near = (i, j) => centers.some((c) => Math.hypot(c[0] - ((i + 0.5) / n - 0.5), c[1] - ((j + 0.5) / n - 0.5)) < REACH)
+  const dist = distances(n, (i, j) => isLand(i, j) && near(i, j)) // à la terre des îles
   const halo = HALO * n
   for (let q = 0; q < n * n; q++) {
     const d = dist[q]
